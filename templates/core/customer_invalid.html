@@ -1,0 +1,9 @@
+{% extends 'core/customer_base.html' %}
+{% block title %}Link indisponível{% endblock %}
+{% block content %}
+<section class="auth-panel">
+    <h1>Link indisponível</h1>
+    <p>O link poderá ter expirado, já ter sido utilizado ou o serviço ainda não estar configurado. Inicie um novo pedido quando disponível.</p>
+    <a class="button" href="{% url 'core:customer_login' %}">Voltar à conta</a>
+</section>
+{% endblock %}

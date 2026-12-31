@@ -1,3 +1,4 @@
+from apps.accommodations.access import customer_for, remember_guest_reservation
 from apps.accommodations.throttle import reservation_rate_limited
 from django.http import HttpResponse
 from apps.accommodations.inventory import InventoryError
@@ -177,6 +178,7 @@ def destination_visit_book(request, slug):
 
     try:
         booking = DestinationVisitBooking.objects.create(
+            customer=customer_for(request),
             destination=destination,
             visitor_name=visitor_name,
             visitor_email=visitor_email,
@@ -190,6 +192,7 @@ def destination_visit_book(request, slug):
         messages.error(request, exc.messages[0])
         return redirect('destinations:detail', slug=slug)
 
+    remember_guest_reservation(request, booking)
     messages.success(
         request,
         f"Pedido de visita #{booking.reference_code} registado para {visit_date.strftime('%d/%m/%Y')} "

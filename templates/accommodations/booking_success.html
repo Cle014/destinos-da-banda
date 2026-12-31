@@ -5,6 +5,10 @@
 
 {% block meta_robots %}<meta name="robots" content="noindex, nofollow, noarchive">{% endblock %}
 {% block content %}
+<div class="container pt-4">
+    <a href="{% url 'core:customer_home' %}" class="btn btn-outline-primary">Meus pedidos</a>
+    {% if hold_expires_at %}<p class="small text-muted mt-2">Prazo de confirmação: {{ hold_expires_at|date:"d/m/Y H:i" }} (hora de Angola).</p>{% endif %}
+</div>
 <div class="container py-5 my-4">
     <div class="row justify-content-center">
         <div class="col-12 col-md-8 col-lg-6 text-center">

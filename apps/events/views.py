@@ -1,3 +1,4 @@
+from apps.accommodations.access import customer_for, remember_guest_reservation
 from apps.accommodations.throttle import reservation_rate_limited
 from django.http import HttpResponse
 from apps.accommodations.inventory import InventoryError
@@ -256,6 +257,7 @@ def event_book(request, slug):
 
     try:
         booking = EventBooking.objects.create(
+            customer=customer_for(request),
             event=event,
             participant_name=participant_name,
             participant_email=participant_email,
@@ -269,6 +271,7 @@ def event_book(request, slug):
         messages.error(request, exc.messages[0])
         return redirect('events:detail', slug=slug)
 
+    remember_guest_reservation(request, booking)
     messages.success(
         request,
         f"Pedido de inscrição #{booking.reference_code} registado para '{event.title}' ({participants_count} participante(s)); aguarda confirmação. "

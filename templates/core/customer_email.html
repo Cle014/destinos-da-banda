@@ -1,0 +1,14 @@
+{% extends 'core/customer_base.html' %}
+{% block title %}{% if mode == 'register' %}Criar conta{% else %}Recuperar acesso{% endif %}{% endblock %}
+{% block content %}
+<section class="auth-panel">
+    <h1>{% if mode == 'register' %}Criar uma conta{% else %}Recuperar acesso{% endif %}</h1>
+    {% if enabled %}
+    <p>{% if mode == 'register' %}Indique o seu email. Depois de o verificar, poderá escolher uma palavra-passe.{% else %}Indique o email verificado da sua conta. Enviaremos um link seguro se estiver elegível.{% endif %}</p>
+    <form method="post" class="account-form">{% csrf_token %}{% include 'core/customer_fields.html' %}<button class="button" type="submit">Enviar link</button></form>
+    {% else %}
+    <p class="notice">O serviço de email de contas ainda não está disponível. Pode continuar a consultar os pedidos deste navegador.</p>
+    {% endif %}
+    <a class="back-link" href="{% url 'core:customer_login' %}">Voltar ao início de sessão</a>
+</section>
+{% endblock %}

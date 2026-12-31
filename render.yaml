@@ -18,6 +18,8 @@ services:
           property: connectionString
       - key: REDIS_URL
         sync: false
+      - key: PERSISTENT_MEDIA_ROOT
+        sync: false
       - key: PYTHON_VERSION
         value: "3.12.7"
       - key: ENVIRONMENT
@@ -29,12 +31,6 @@ services:
       - key: ALLOWED_HOSTS
         value: ".onrender.com"
       - key: DASHBOARD_URL
-        value: "painel/"
+        sync: false
       - key: ADMIN_URL
-        value: "django-admin/"
-      - key: DJANGO_SUPERUSER_USERNAME
-        value: "admin"
-      - key: DJANGO_SUPERUSER_EMAIL
-        value: "admin@destinosdabanda.ao"
-      - key: DJANGO_SUPERUSER_PASSWORD
         sync: false

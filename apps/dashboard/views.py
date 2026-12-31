@@ -9,6 +9,7 @@ from django.contrib.auth.decorators import user_passes_test
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
@@ -21,6 +22,7 @@ from apps.gallery.models import GalleryItem
 from apps.routes.models import Route, RouteStop
 from apps.accommodations.models import Accommodation, RoomType, Booking, TripOrder, TripOrderItem
 from apps.accommodations.inventory import InventoryError, lock_products, validate_item_hold
+from apps.accommodations.holds import hold_elapsed
 from apps.destinations.models import Destination, Category, CulturalArticle, DestinationVisitBooking
 from apps.events.models import Event, EventBooking
 from apps.guides.models import GuiaTuristico, Especialidade
@@ -416,7 +418,11 @@ def destination_add(request):
 def destination_delete(request, pk):
     dest = get_object_or_404(Destination, pk=pk)
     name = dest.name
-    dest.delete()
+    try:
+        dest.delete()
+    except ProtectedError:
+        messages.error(request, "Registo com histórico de reservas; desactive-o em vez de eliminar.")
+        return redirect(f"{reverse('dashboard:home')}?tab=destinations")
     messages.success(request, f"Destino '{name}' eliminado.")
     return redirect(f"{reverse('dashboard:home')}?tab=destinations")
 
@@ -454,7 +460,11 @@ def category_add(request):
 def category_delete(request, pk):
     cat = get_object_or_404(Category, pk=pk)
     name = cat.name
-    cat.delete()
+    try:
+        cat.delete()
+    except ProtectedError:
+        messages.error(request, "Registo com histórico de reservas; desactive-o em vez de eliminar.")
+        return redirect(f"{reverse('dashboard:home')}?tab=destinations")
     messages.success(request, f"Categoria '{name}' removida.")
     return redirect(f"{reverse('dashboard:home')}?tab=destinations")
 
@@ -578,7 +588,11 @@ def accommodation_add(request):
 def accommodation_delete(request, pk):
     acc = get_object_or_404(Accommodation, pk=pk)
     name = acc.name
-    acc.delete()
+    try:
+        acc.delete()
+    except ProtectedError:
+        messages.error(request, "Registo com histórico de reservas; desactive-o em vez de eliminar.")
+        return redirect(f"{reverse('dashboard:home')}?tab=accommodations")
     messages.success(request, f"Alojamento '{name}' removido.")
     return redirect(f"{reverse('dashboard:home')}?tab=accommodations")
 
@@ -666,7 +680,11 @@ def event_add(request):
 def event_delete(request, pk):
     ev = get_object_or_404(Event, pk=pk)
     title = ev.title
-    ev.delete()
+    try:
+        ev.delete()
+    except ProtectedError:
+        messages.error(request, "Registo com histórico de reservas; desactive-o em vez de eliminar.")
+        return redirect(f"{reverse('dashboard:home')}?tab=events")
     messages.success(request, f"Evento '{title}' eliminado.")
     return redirect(f"{reverse('dashboard:home')}?tab=events")
 
@@ -702,7 +720,11 @@ def guide_add(request):
 def guide_delete(request, pk):
     g = get_object_or_404(GuiaTuristico, pk=pk)
     nome = g.nome
-    g.delete()
+    try:
+        g.delete()
+    except ProtectedError:
+        messages.error(request, "Registo com histórico de reservas; desactive-o em vez de eliminar.")
+        return redirect(f"{reverse('dashboard:home')}?tab=guides")
     messages.success(request, f"Guia '{nome}' removido.")
     return redirect(f"{reverse('dashboard:home')}?tab=guides")
 
@@ -756,7 +778,11 @@ def specialty_delete(request, pk):
 def room_type_add(request):
     form = RoomTypeForm(request.POST, request.FILES)
     if form.is_valid():
-        rt = form.save()
+        try:
+            rt = form.save()
+        except InventoryError as exc:
+            messages.error(request, exc.messages[0])
+            return redirect(f"{reverse('dashboard:home')}?tab=accommodations")
         messages.success(request, f"Tipologia '{rt.name}' adicionada a '{rt.accommodation.name}'!")
     else:
         messages.error(request, f"Erro ao adicionar tipologia: {form.errors.as_text()}")
@@ -768,7 +794,11 @@ def room_type_add(request):
 def room_type_delete(request, pk):
     rt = get_object_or_404(RoomType, pk=pk)
     name = rt.name
-    rt.delete()
+    try:
+        rt.delete()
+    except ProtectedError:
+        messages.error(request, "Registo com histórico de reservas; desactive-o em vez de eliminar.")
+        return redirect(f"{reverse('dashboard:home')}?tab=accommodations")
     messages.success(request, f"Tipologia '{name}' removida.")
     return redirect(f"{reverse('dashboard:home')}?tab=accommodations")
 
@@ -978,6 +1008,9 @@ def trip_order_item_status(request, pk, item_id):
         messages.error(request, 'Transição não permitida; requer reconciliação financeira ou operacional.')
         return redirect(target)
     if new_status in ('confirmed', 'completed'):
+        if hold_elapsed(item):
+            messages.error(request, 'O prazo deste pedido expirou; inicie um novo pedido.')
+            return redirect(target)
         if not item.inventory_managed:
             messages.error(request, 'Serviço histórico sem alocação verificada.')
             return redirect(target)

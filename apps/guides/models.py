@@ -1,3 +1,4 @@
+from apps.accommodations.catalog import guard_catalog
 from django.db import models
 from django.contrib.auth.models import User
 from django.core.validators import MinValueValidator, MaxValueValidator, RegexValidator
@@ -141,6 +142,7 @@ class GuiaTuristico(models.Model):
     def __str__(self):
         return f"{self.nome} ({self.get_provincia_display()})"
 
+    @guard_catalog("guide")
     def save(self, *args, **kwargs):
         if not self.slug:
             base = slugify(self.nome)

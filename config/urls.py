@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.urls import path, re_path, include
 from django.views.generic import RedirectView
-from django.views.static import serve
+from apps.core.media import public_image
 from django.conf import settings
 from django.conf.urls.static import static
 
@@ -36,5 +36,5 @@ if settings.DEBUG:
         pass
 else:
     urlpatterns += [
-        re_path(r'^media/(?P<path>.*)$', serve, {'document_root': settings.MEDIA_ROOT}),
+        re_path(r'^media/(?P<path>.*)$', public_image),
     ]

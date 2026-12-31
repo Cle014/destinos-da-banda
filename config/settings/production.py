@@ -158,3 +158,34 @@ LOGGING = {
 
 # P1 adapter is staging-only until a real PSP has been integrated and audited.
 PAYMENT_ADAPTER_ENABLED = False
+
+
+# No transactional email or account recovery until SMTP is explicitly provisioned.
+EMAIL_BACKEND = "django.core.mail.backends.dummy.EmailBackend"
+if CUSTOMER_EMAIL_ENABLED:
+    from urllib.parse import urlsplit
+    origin = urlsplit(CUSTOMER_PUBLIC_BASE_URL)
+    EMAIL_HOST = config("EMAIL_HOST", default="")
+    EMAIL_PORT = config("EMAIL_PORT", default=587, cast=int)
+    EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
+    EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
+    DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="")
+    EMAIL_USE_TLS = True
+    EMAIL_TIMEOUT = 10
+    if (origin.scheme != "https" or not origin.netloc or origin.username or origin.password
+        or origin.path not in ("", "/") or origin.query or origin.fragment
+        or not all((EMAIL_HOST, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD, DEFAULT_FROM_EMAIL))):
+        raise ImproperlyConfigured("Para activar email de clientes, configure URL HTTPS e SMTP autenticado.")
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+
+# P2: explicit persistent public-media volume. No automatic provisioning.
+_media_root = config("PERSISTENT_MEDIA_ROOT", default="")
+if not _media_root or not Path(_media_root).is_absolute():
+    raise ImproperlyConfigured("Configure PERSISTENT_MEDIA_ROOT para um volume persistente de imagens.")
+MEDIA_ROOT = Path(_media_root).resolve()
+if MEDIA_ROOT == BASE_DIR or BASE_DIR in MEDIA_ROOT.parents or MEDIA_ROOT == Path("/") or MEDIA_ROOT in BASE_DIR.parents:
+    raise ImproperlyConfigured("O volume de imagens deve estar separado do código e do filesystem raiz.")
+STORAGES = {
+    "default": {"BACKEND": "apps.core.media.PersistentMediaStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+}
