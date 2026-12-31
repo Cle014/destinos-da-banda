@@ -1275,6 +1275,31 @@
                                         </td>
                                         <td><strong style="color: var(--bo-accent);">{{ to.formatted_total_aoa }}</strong></td>
                                         <td>
+                                            {% if to.items.exists %}
+                                                <strong>{{ to.get_status_display }}</strong>
+                                                {% for item in to.items.all %}
+                                                    <div class="border-top mt-2 pt-2">
+                                                        <small class="d-block">{{ item.title }} — {{ item.get_status_display }}</small>
+                                                        {% if perms.accommodations.change_triporder and perms.accommodations.change_triporderitem and to.payment_status == 'awaiting' and not to.payment_intent %}
+                                                            {% if item.status == 'pending' or item.status == 'confirmed' %}
+                                                            <form method="post" action="{% url 'dashboard:trip_order_item_status' to.pk item.pk %}" class="d-flex gap-1 mt-1">
+                                                                {% csrf_token %}
+                                                                <select name="status" class="form-select form-select-sm" aria-label="Estado do serviço {{ item.title }}">
+                                                                    {% if item.status == 'pending' %}
+                                                                        {% if item.inventory_managed %}<option value="confirmed">Confirmar</option>{% endif %}
+                                                                        <option value="declined">Recusar</option>
+                                                                    {% elif item.inventory_managed %}
+                                                                        <option value="completed">Concluir</option>
+                                                                    {% endif %}
+                                                                    <option value="cancelled">Cancelar</option>
+                                                                </select>
+                                                                <button type="submit" class="btn btn-sm bo-btn-primary" aria-label="Actualizar serviço"><i class="fas fa-check"></i></button>
+                                                            </form>
+                                                            {% endif %}
+                                                        {% endif %}
+                                                    </div>
+                                                {% endfor %}
+                                            {% else %}
                                             <form method="post" action="{% url 'dashboard:trip_order_update_status' to.pk %}" class="d-flex align-items-center gap-1">
                                                 {% csrf_token %}
                                                 <select name="status" class="form-select form-select-sm" style="width: 145px;">
@@ -1288,17 +1313,20 @@
                                                     <i class="fas fa-check"></i>
                                                 </button>
                                             </form>
+                                            {% endif %}
                                         </td>
                                         <td class="text-end text-nowrap">
                                             <a href="{% url 'dashboard:record_edit' 'trip_order' to.pk %}" class="btn btn-sm btn-outline-primary" title="Editar Jornada">
                                                 <i class="fas fa-pen"></i>
                                             </a>
+                                            {% if not to.items.exists and not to.payment_intent %}
                                             <form method="post" action="{% url 'dashboard:trip_order_delete' to.pk %}" onsubmit="return confirm('Eliminar jornada #{{ to.reference_code|escapejs }}?');" class="d-inline">
                                                 {% csrf_token %}
                                                 <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
                                                     <i class="fas fa-trash-alt"></i>
                                                 </button>
                                             </form>
+                                            {% endif %}
                                         </td>
                                     </tr>
                                     {% empty %}

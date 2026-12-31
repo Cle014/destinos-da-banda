@@ -22,6 +22,7 @@ from django.views.decorators.http import require_POST
 
 from apps.destinations.models import Destination
 from apps.accommodations.models import Accommodation, TripOrder, TripOrderItem
+from apps.accommodations.inventory import InventoryError, lock_products
 from apps.accommodations.access import customer_for, remember_guest_reservation, require_reservation_access, owns_reservation, audit_log
 from apps.events.models import Event
 from apps.guides.models import GuiaTuristico
@@ -557,8 +558,7 @@ def _checkout_rate_limited(request):
     try:
         return cache.incr(key) > settings.BOOKING_MAX_PER_IP
     except ValueError:
-        cache.add(key, 1, timeout)
-        return False
+        return not cache.add(key, 1, timeout)
 
 
 def _checkout_error(request, message):
@@ -630,25 +630,29 @@ def plan_checkout_submit(request):
         seen_types.add(item_type)
         resolved_list.append((res, price, qty))
 
-    with transaction.atomic():
-        order = TripOrder.objects.create(
-            customer=customer_for(request), province=province, guest_name=guest_name,
-            guest_email=guest_email, guest_phone=guest_phone, start_date=start_date,
-            end_date=end_date, travelers_count=travelers, payment_method=payment_method,
-            payment_status='awaiting', notes=notes,
-        )
-        day_counter = 1
-        for res, price, qty in resolved_list:
-            d_num = 1 if res['item_type'] in ('accommodation', 'guide') else min(num_days, day_counter)
-            if res['item_type'] not in ('accommodation', 'guide'):
-                day_counter += 1
-            TripOrderItem.objects.create(
-                order=order, item_type=res['item_type'], item_id=res['id'],
-                item_slug=res['slug'], title=res['title'][:200], partner_name=res['partner_name'][:200],
-                day_number=d_num, unit_price_aoa=price, quantity=qty,
-                cancellation_policy=res['cancellation_policy'], status='pending',
+    try:
+        with transaction.atomic():
+            lock_products([(res["item_type"], res["id"]) for res, _, _ in resolved_list])
+            order = TripOrder.objects.create(
+                customer=customer_for(request), province=province, guest_name=guest_name,
+                guest_email=guest_email, guest_phone=guest_phone, start_date=start_date,
+                end_date=end_date, travelers_count=travelers, payment_method=payment_method,
+                payment_status='awaiting', notes=notes,
             )
-        order.recalculate_state()
+            day_counter = 1
+            for res, price, qty in resolved_list:
+                d_num = 1 if res['item_type'] in ('accommodation', 'guide') else min(num_days, day_counter)
+                if res['item_type'] not in ('accommodation', 'guide'):
+                    day_counter += 1
+                TripOrderItem.objects.create(
+                    order=order, item_type=res['item_type'], item_id=res['id'],
+                    item_slug=res['slug'], title=res['title'][:200], partner_name=res['partner_name'][:200],
+                    day_number=d_num, unit_price_aoa=price, quantity=qty,
+                    cancellation_policy=res['cancellation_policy'], status='pending', inventory_managed=True,
+                )
+            order.recalculate_state()
+    except InventoryError as exc:
+        return _checkout_error(request, exc.messages[0])
 
     remember_guest_reservation(request, order)
     audit_log.info("journey_requested order_id=%s user_id=%s", order.pk, getattr(request.user, "pk", None))
@@ -748,7 +752,7 @@ def _order_mutable(order):
     # P0: self-service only before confirmation/payment. Commercial adjustments
     # and cancellation policies must be implemented in the P1 booking engine.
     return (order.status in ('pending', 'partial_failure') and
-            order.payment_status == 'awaiting' and order.start_date >= timezone.localdate())
+            order.payment_status == 'awaiting' and not hasattr(order, 'payment_intent') and order.start_date >= timezone.localdate())
 
 
 @never_cache
@@ -791,7 +795,11 @@ def trip_order_replace_item(request, reference_code, item_id):
     item.status = 'pending'
     item.decline_reason = ''
     item.replaced_by_title = f"Substituiu: {old_title}"[:200]
-    item.save()
+    item.inventory_managed = True
+    try:
+        item.save()
+    except InventoryError as exc:
+        return HttpResponse(exc.messages[0], status=409)
     order.recalculate_state()
     audit_log.info('journey_item_replacement_requested order_id=%s item_id=%s user_id=%s', order.pk, item.pk, getattr(request.user, 'pk', None))
     messages.success(request, 'Alternativa solicitada; aguarda confirmação. Não ocorreu reembolso nem cobrança.')

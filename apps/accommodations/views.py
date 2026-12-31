@@ -1,3 +1,4 @@
+from apps.accommodations.inventory import InventoryError
 import datetime
 import re
 from urllib.parse import quote
@@ -306,15 +307,13 @@ def _booking_rate_limited(request):
     key = f'booking-rate:ip:{ip}'
     limit = getattr(settings, 'BOOKING_MAX_PER_IP', 5)
     timeout = getattr(settings, 'BOOKING_RATE_LIMIT_SECONDS', 900)
-    current = cache.get(key) or 0
-    if current >= limit:
-        return True
-    if not cache.add(key, 1, timeout):
-        try:
-            cache.incr(key)
-        except ValueError:
-            cache.set(key, 1, timeout)
-    return False
+    if cache.add(key, 1, timeout):
+        return False
+    try:
+        return cache.incr(key) > limit
+    except ValueError:
+        # An expired counter may disappear between add and incr.
+        return not cache.add(key, 1, timeout)
 
 
 @sensitive_post_parameters("guest_name", "guest_email", "guest_phone", "special_requests")
@@ -369,7 +368,13 @@ def accommodation_book(request, slug):
             is_active=True,
         ).first()
         if selected_room_type:
-            max_allowed_guests = max(max_allowed_guests, selected_room_type.capacity_guests * units_reserved)
+            max_allowed_guests = selected_room_type.capacity_guests * units_reserved
+
+    if acc_instance and ((room_type_id and selected_room_type is None) or (acc_instance.room_types.exists() and selected_room_type is None)):
+        messages.error(request, 'Seleccione uma tipologia válida para este alojamento.')
+        return redirect('accommodations:detail', slug=slug)
+    if selected_room_type is None:
+        max_allowed_guests *= units_reserved
 
     if not guest_name or len(guest_name) > 150:
         messages.error(request, 'Indique um nome válido (máx. 150 caracteres).')
@@ -436,19 +441,23 @@ def accommodation_book(request, slug):
                 )
                 return redirect('accommodations:detail', slug=slug)
 
-        booking = Booking.objects.create(
-            customer=customer_for(request),
-            accommodation=acc_instance,
-            room_type=selected_room_type,
-            units_reserved=units_reserved,
-            guest_name=guest_name,
-            guest_email=guest_email,
-            guest_phone=guest_phone,
-            check_in=check_in,
-            check_out=check_out,
-            guests_count=guests_count,
-            special_requests=special_requests,
-        )
+        try:
+            booking = Booking.objects.create(
+                customer=customer_for(request),
+                accommodation=acc_instance,
+                room_type=selected_room_type,
+                units_reserved=units_reserved,
+                guest_name=guest_name,
+                guest_email=guest_email,
+                guest_phone=guest_phone,
+                check_in=check_in,
+                check_out=check_out,
+                guests_count=guests_count,
+                special_requests=special_requests,
+            )
+        except InventoryError as exc:
+            messages.error(request, exc.messages[0])
+            return redirect('accommodations:detail', slug=slug)
         remember_guest_reservation(request, booking)
         ref_code = booking.reference_code
         total_aoa = booking.total_price_aoa

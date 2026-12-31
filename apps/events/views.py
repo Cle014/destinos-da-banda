@@ -1,3 +1,6 @@
+from apps.accommodations.throttle import reservation_rate_limited
+from django.http import HttpResponse
+from apps.accommodations.inventory import InventoryError
 import datetime
 import re
 from urllib.parse import quote
@@ -42,14 +45,14 @@ FALLBACK_EVENTS = [
         'formatted_price': '0 Kz (Gratuito)',
         'description': 'Um dos eventos mais emblemáticos da província do Huambo, reunindo milhares de visitantes no alto da colina da Caála.',
         'organizer_name': 'Arquidiocese do Huambo & Administração Municipal da Caála',
-        'contact_phone': '+244 923 400 111',
-        'contact_whatsapp': '+244923400111',
+        'contact_phone': '',
+        'contact_whatsapp': '',
         'registration_link': '',
         'display_image': 'https://images.unsplash.com/photo-1533174072545-7a4b6ad7a6c3?w=1200&q=80',
         'is_featured': True,
         'is_verified': True,
         'verification_criteria': 'Evento oficial do calendário provincial do Huambo',
-        'is_demo': False,
+        'is_demo': True,
     },
 ]
 
@@ -196,6 +199,9 @@ def event_detail(request, slug):
 @require_POST
 def event_book(request, slug):
     """Reserva ou inscrição direta numa Tour / Experiência Turística com validação real de vagas."""
+    if reservation_rate_limited(request, 'event'):
+        return HttpResponse('Demasiados pedidos. Tente novamente mais tarde.', status=429)
+
     event = get_object_or_404(Event, slug=slug)
 
     if event.status == 'finished' or event.is_demo:
@@ -245,18 +251,23 @@ def event_book(request, slug):
         try:
             selected_date = datetime.datetime.strptime(selected_date_str, '%Y-%m-%d').date()
         except ValueError:
-            selected_date = event.start_date
+            messages.error(request, 'Data inválida.')
+            return redirect('events:detail', slug=slug)
 
-    booking = EventBooking.objects.create(
-        event=event,
-        participant_name=participant_name,
-        participant_email=participant_email,
-        participant_phone=participant_phone,
-        selected_date=selected_date,
-        participants_count=participants_count,
-        special_notes=special_notes,
-        status='pending',
-    )
+    try:
+        booking = EventBooking.objects.create(
+            event=event,
+            participant_name=participant_name,
+            participant_email=participant_email,
+            participant_phone=participant_phone,
+            selected_date=selected_date,
+            participants_count=participants_count,
+            special_notes=special_notes,
+            status='pending',
+        )
+    except InventoryError as exc:
+        messages.error(request, exc.messages[0])
+        return redirect('events:detail', slug=slug)
 
     messages.success(
         request,

@@ -8,6 +8,7 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import user_passes_test
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
@@ -18,7 +19,8 @@ from django.urls import reverse
 
 from apps.gallery.models import GalleryItem
 from apps.routes.models import Route, RouteStop
-from apps.accommodations.models import Accommodation, RoomType, Booking, TripOrder
+from apps.accommodations.models import Accommodation, RoomType, Booking, TripOrder, TripOrderItem
+from apps.accommodations.inventory import InventoryError, lock_products, validate_item_hold
 from apps.destinations.models import Destination, Category, CulturalArticle, DestinationVisitBooking
 from apps.events.models import Event, EventBooking
 from apps.guides.models import GuiaTuristico, Especialidade
@@ -373,9 +375,13 @@ def record_edit(request, model_key, pk):
     if request.method == 'POST':
         form = form_cls(request.POST, request.FILES, instance=instance)
         if form.is_valid():
-            obj = form.save()
-            messages.success(request, f"{label} '{obj}' actualizado com sucesso!")
-            return redirect(f"{reverse('dashboard:home')}?tab={return_tab}")
+            try:
+                obj = form.save()
+            except InventoryError as exc:
+                form.add_error(None, exc)
+            else:
+                messages.success(request, f"{label} '{obj}' actualizado com sucesso!")
+                return redirect(f"{reverse('dashboard:home')}?tab={return_tab}")
         messages.error(request, f"Verifique os campos assinalados: {form.errors.as_text()}")
     else:
         form = form_cls(instance=instance)
@@ -598,7 +604,11 @@ def booking_add(request):
     _require_model_permission(request, Booking, 'add')
     form = BookingForm(request.POST)
     if form.is_valid():
-        booking = form.save()
+        try:
+            booking = form.save()
+        except InventoryError as exc:
+            messages.error(request, exc.messages[0])
+            return redirect(f"{reverse('dashboard:home')}?tab=bookings")
         messages.success(request, f"Reserva #{booking.reference_code} criada para '{booking.guest_name}'!")
     else:
         messages.error(request, f"Erro ao criar reserva: {form.errors.as_text()}")
@@ -613,7 +623,11 @@ def booking_update_status(request, pk):
     new_status = request.POST.get('status')
     if new_status in dict(Booking.STATUS_CHOICES):
         booking.status = new_status
-        booking.save(update_fields=['status'])
+        try:
+            booking.save(update_fields=['status'])
+        except InventoryError as exc:
+            messages.error(request, exc.messages[0])
+            return redirect(f"{reverse('dashboard:home')}?tab=bookings")
         messages.success(request, f"Reserva #{booking.reference_code} actualizada para '{booking.get_status_display()}'.")
     else:
         messages.error(request, "Estado de reserva inválido.")
@@ -815,7 +829,11 @@ def tour_booking_add(request):
     _require_model_permission(request, EventBooking, 'add')
     form = EventBookingForm(request.POST)
     if form.is_valid():
-        tb = form.save()
+        try:
+            tb = form.save()
+        except InventoryError as exc:
+            messages.error(request, exc.messages[0])
+            return redirect(f"{reverse('dashboard:home')}?tab=bookings")
         messages.success(request, f"Inscrição de Tour #{tb.reference_code} criada para '{tb.participant_name}'!")
     else:
         messages.error(request, f"Erro ao criar inscrição de tour: {form.errors.as_text()}")
@@ -830,7 +848,11 @@ def tour_booking_update_status(request, pk):
     new_status = request.POST.get('status')
     if new_status in dict(EventBooking.STATUS_CHOICES):
         tb.status = new_status
-        tb.save(update_fields=['status'])
+        try:
+            tb.save(update_fields=['status'])
+        except InventoryError as exc:
+            messages.error(request, exc.messages[0])
+            return redirect(f"{reverse('dashboard:home')}?tab=bookings")
         messages.success(request, f"Inscrição de Tour #{tb.reference_code} actualizada para '{tb.get_status_display()}'.")
     else:
         messages.error(request, "Estado de inscrição inválido.")
@@ -854,7 +876,11 @@ def visit_booking_add(request):
     _require_model_permission(request, DestinationVisitBooking, 'add')
     form = DestinationVisitBookingForm(request.POST)
     if form.is_valid():
-        vb = form.save()
+        try:
+            vb = form.save()
+        except InventoryError as exc:
+            messages.error(request, exc.messages[0])
+            return redirect(f"{reverse('dashboard:home')}?tab=bookings")
         messages.success(request, f"Reserva de Visita #{vb.reference_code} criada para '{vb.visitor_name}'!")
     else:
         messages.error(request, f"Erro ao criar reserva de visita: {form.errors.as_text()}")
@@ -869,7 +895,11 @@ def visit_booking_update_status(request, pk):
     new_status = request.POST.get('status')
     if new_status in dict(DestinationVisitBooking.STATUS_CHOICES):
         vb.status = new_status
-        vb.save(update_fields=['status'])
+        try:
+            vb.save(update_fields=['status'])
+        except InventoryError as exc:
+            messages.error(request, exc.messages[0])
+            return redirect(f"{reverse('dashboard:home')}?tab=bookings")
         messages.success(request, f"Reserva de Visita #{vb.reference_code} actualizada para '{vb.get_status_display()}'.")
     else:
         messages.error(request, "Estado de reserva de visita inválido.")
@@ -923,7 +953,50 @@ def trip_order_update_status(request, pk):
 def trip_order_delete(request, pk):
     _require_model_permission(request, TripOrder, 'delete')
     order = get_object_or_404(TripOrder, pk=pk)
+    if order.items.exists() or hasattr(order, 'payment_intent'):
+        messages.error(request, 'Jornadas com serviços ou evidência financeira não podem ser eliminadas; use as transições autorizadas.')
+        return redirect(f"{reverse('dashboard:home')}?tab=bookings")
     ref = order.reference_code
     order.delete()
     messages.success(request, f"Jornada #{ref} eliminada.")
     return redirect(f"{reverse('dashboard:home')}?tab=bookings")
+
+
+@require_POST
+@user_passes_test(is_admin_or_staff, login_url='dashboard:login')
+@transaction.atomic
+def trip_order_item_status(request, pk, item_id):
+    _require_model_permission(request, TripOrder, 'change')
+    _require_model_permission(request, TripOrderItem, 'change')
+    order = get_object_or_404(TripOrder.objects.select_for_update(), pk=pk)
+    item = get_object_or_404(TripOrderItem.objects.select_for_update(), pk=item_id, order=order)
+    new_status = request.POST.get('status')
+    target = f"{reverse('dashboard:home')}?tab=bookings"
+    transitions = {'pending': {'confirmed', 'declined', 'cancelled'}, 'confirmed': {'completed', 'cancelled'}}
+    if (new_status not in transitions.get(item.status, set()) or order.payment_status != 'awaiting'
+            or hasattr(order, 'payment_intent')):
+        messages.error(request, 'Transição não permitida; requer reconciliação financeira ou operacional.')
+        return redirect(target)
+    if new_status in ('confirmed', 'completed'):
+        if not item.inventory_managed:
+            messages.error(request, 'Serviço histórico sem alocação verificada.')
+            return redirect(target)
+        if new_status == 'completed' and timezone.localdate() < item.inventory_end:
+            messages.error(request, 'O serviço só pode ser concluído depois do período reservado.')
+            return redirect(target)
+        if new_status == 'confirmed':
+            try:
+                product = lock_products([(item.item_type, item.item_id)])[item.item_type, item.item_id]
+                validate_item_hold(item, product)
+            except InventoryError as exc:
+                messages.error(request, exc.messages[0])
+                return redirect(target)
+    item.status = new_status
+    if new_status == 'declined':
+        item.decline_reason = 'Indisponibilidade confirmada pelo operador.'
+    item.save(update_fields=['status', 'decline_reason'])
+    order.recalculate_state()
+    security_log.info('journey_item_transition order_id=%s item_id=%s user_id=%s state=%s',
+                      order.pk, item.pk, request.user.pk, new_status)
+    messages.success(request, 'Estado do serviço actualizado.')
+    return redirect(target)

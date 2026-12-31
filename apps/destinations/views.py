@@ -1,3 +1,6 @@
+from apps.accommodations.throttle import reservation_rate_limited
+from django.http import HttpResponse
+from apps.accommodations.inventory import InventoryError
 import datetime
 import re
 from urllib.parse import quote
@@ -86,7 +89,8 @@ def destination_detail(request, slug):
     try:
         visit_date = datetime.datetime.strptime(visit_date_str, '%Y-%m-%d').date()
     except ValueError:
-        visit_date = datetime.date.today() + datetime.timedelta(days=2)
+        messages.error(request, 'Data inválida.')
+        return redirect('destinations:detail', slug=slug)
 
     available_spots = destination.get_available_visit_spots(visit_date)
     phone = '' if destination.is_demo else (destination.contact_whatsapp or destination.contact_phone or '')
@@ -115,6 +119,9 @@ def destination_detail(request, slug):
 @require_POST
 def destination_visit_book(request, slug):
     """Reserva de Visita ou Experiência de Agroturismo com verificação real de capacidade."""
+    if reservation_rate_limited(request, 'visit'):
+        return HttpResponse('Demasiados pedidos. Tente novamente mais tarde.', status=429)
+
     destination = get_object_or_404(Destination, slug=slug, status='published', is_demo=False)
 
     visitor_name = request.POST.get('visitor_name', '').strip()
@@ -157,7 +164,8 @@ def destination_visit_book(request, slug):
             messages.error(request, 'A data da visita não pode estar no passado.')
             return redirect('destinations:detail', slug=slug)
     except ValueError:
-        visit_date = datetime.date.today() + datetime.timedelta(days=2)
+        messages.error(request, 'Data inválida.')
+        return redirect('destinations:detail', slug=slug)
 
     available = destination.get_available_visit_spots(visit_date)
     if participants_count > available:
@@ -167,16 +175,20 @@ def destination_visit_book(request, slug):
         )
         return redirect('destinations:detail', slug=slug)
 
-    booking = DestinationVisitBooking.objects.create(
-        destination=destination,
-        visitor_name=visitor_name,
-        visitor_email=visitor_email,
-        visitor_phone=visitor_phone,
-        visit_date=visit_date,
-        participants_count=participants_count,
-        notes=notes,
-        status='pending',
-    )
+    try:
+        booking = DestinationVisitBooking.objects.create(
+            destination=destination,
+            visitor_name=visitor_name,
+            visitor_email=visitor_email,
+            visitor_phone=visitor_phone,
+            visit_date=visit_date,
+            participants_count=participants_count,
+            notes=notes,
+            status='pending',
+        )
+    except InventoryError as exc:
+        messages.error(request, exc.messages[0])
+        return redirect('destinations:detail', slug=slug)
 
     messages.success(
         request,

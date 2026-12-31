@@ -13,3 +13,6 @@ psycopg2-binary>=2.9.9
 
 # Segurança adicional — headers HTTP automáticos
 django-csp==3.8
+
+# Cache partilhada em produção (P1)
+redis>=5.0,<7.0
