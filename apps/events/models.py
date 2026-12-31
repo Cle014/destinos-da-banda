@@ -1,5 +1,6 @@
 import uuid
 from django.db import models
+from apps.accommodations.inventory import available_event, direct_reservation
 from django.utils.text import slugify
 
 class Event(models.Model):
@@ -181,9 +182,7 @@ class Event(models.Model):
 
     @property
     def available_spots(self):
-        if not self.max_participants:
-            return 99
-        return max(0, self.max_participants - self.booked_participants_count)
+        return available_event(self)
 
     @property
     def availability_badge(self):
@@ -224,6 +223,7 @@ class EventBooking(models.Model):
     def __str__(self):
         return f"Tour {self.reference_code} — {self.participant_name} ({self.event.title})"
 
+    @direct_reservation("event", "event")
     def save(self, *args, **kwargs):
         if not self.reference_code:
             code = f"TR-{uuid.uuid4().hex[:6].upper()}"
@@ -232,6 +232,6 @@ class EventBooking(models.Model):
             self.reference_code = code
         if not self.selected_date:
             self.selected_date = self.event.start_date
-        unit = 0 if self.event.is_free else float(self.event.price_aoa or 0)
+        unit = 0 if self.event.is_free else (self.event.price_aoa or 0)
         self.total_price_aoa = unit * (self.participants_count or 1)
         super().save(*args, **kwargs)

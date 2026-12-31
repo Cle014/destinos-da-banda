@@ -1,6 +1,7 @@
 import uuid
 
 from django.db import models
+from apps.accommodations.inventory import available_visits, direct_reservation
 from django.core.validators import RegexValidator
 from django.utils.text import slugify
 import os
@@ -383,12 +384,10 @@ class Destination(models.Model):
         return f"{min_v:,.0f} Kz".replace(',', ' ')
 
     def get_available_visit_spots(self, visit_date=None):
-        """Calcula vagas disponíveis para visita numa data específica."""
-        qs = self.visit_bookings.filter(status__in=['pending', 'confirmed'])
-        if visit_date:
-            qs = qs.filter(visit_date=visit_date)
-        occupied = sum(b.participants_count for b in qs)
-        return max(0, (self.max_visitors or 20) - occupied)
+        if visit_date is None:
+            from django.utils import timezone
+            visit_date = timezone.localdate()
+        return available_visits(self, visit_date)
 
 class DestinationImage(models.Model):
     """
@@ -459,13 +458,14 @@ class DestinationVisitBooking(models.Model):
     def __str__(self):
         return f"Visita {self.reference_code} — {self.visitor_name} ({self.destination.name})"
 
+    @direct_reservation("destination", "destination")
     def save(self, *args, **kwargs):
         if not self.reference_code:
             code = f"VS-{uuid.uuid4().hex[:6].upper()}"
             while DestinationVisitBooking.objects.filter(reference_code=code).exclude(pk=self.pk).exists():
                 code = f"VS-{uuid.uuid4().hex[:6].upper()}"
             self.reference_code = code
-        unit_fee = float(self.destination.entry_fee_min_aoa or 0)
+        unit_fee = self.destination.entry_fee_min_aoa or 0
         self.total_price_aoa = unit_fee * (self.participants_count or 1)
         super().save(*args, **kwargs)
 

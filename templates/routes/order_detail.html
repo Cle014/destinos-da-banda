@@ -114,6 +114,7 @@
                         <h3 class="h6 fw-bold mb-1">{{ item.title }}</h3>
                         <div class="small text-muted mb-1">
                             Parceiro: <strong>{{ item.partner_name }}</strong> · Dia {{ item.day_number }} · Qtd: {{ item.quantity }} × {{ item.formatted_unit_price_aoa }}
+                            {% if item.inventory_managed %}<span class="d-block">Alocação: {{ item.inventory_units }} {% if item.item_type == "accommodation" %}unidade(s) · {{ item.inventory_start|date:"d/m/Y" }}–{{ item.inventory_end|date:"d/m/Y" }}{% elif item.item_type == "guide" %}guia · {{ item.inventory_start|date:"d/m/Y" }}–{{ item.inventory_end|date:"d/m/Y" }}{% else %}vaga(s) · {{ item.inventory_start|date:"d/m/Y" }}{% endif %}</span>{% endif %}
                         </div>
                         <div class="small text-secondary">
                             <i class="fas fa-undo-alt me-1 text-primary"></i>

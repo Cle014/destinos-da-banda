@@ -70,6 +70,7 @@ urlpatterns = [
     path('reservas-visitas/<int:pk>/status/', views.visit_booking_update_status, name='visit_booking_update_status'),
     path('reservas-visitas/<int:pk>/eliminar/', views.visit_booking_delete, name='visit_booking_delete'),
     path('jornadas/adicionar/', views.trip_order_add, name='trip_order_add'),
+    path('jornadas/<int:pk>/itens/<int:item_id>/status/', views.trip_order_item_status, name='trip_order_item_status'),
     path('jornadas/<int:pk>/status/', views.trip_order_update_status, name='trip_order_update_status'),
     path('jornadas/<int:pk>/eliminar/', views.trip_order_delete, name='trip_order_delete'),
 ]

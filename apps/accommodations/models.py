@@ -1,7 +1,8 @@
 import datetime
 import uuid
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
+from .inventory import ACTIVE, InventoryError, allocate_item, available_rooms, direct_reservation, lock_products
 from django.utils.text import slugify
 
 class Accommodation(models.Model):
@@ -145,42 +146,11 @@ class Accommodation(models.Model):
         return self.accommodation_type in ('hotel', 'lodge', 'resort') or self.room_types.exists()
 
     def get_available_units_for_period(self, check_in=None, check_out=None):
-        """
-        Calcula a disponibilidade real do alojamento para o intervalo [check_in, check_out).
-        - Se tiver tipologias (RoomType), soma as unidades disponíveis das tipologias activas.
-        - Se for alojamento de curta duração (casa/apartamento/quarto único), verifica conflitos de datas
-          dia a dia contra self.total_units.
-        """
-        active_types = list(self.room_types.filter(is_active=True))
-        if active_types:
-            return sum(rt.get_available_units(check_in, check_out) for rt in active_types)
-
-        total = max(1, self.total_units or 1)
         if not check_in or not check_out or check_out <= check_in:
-            return total
-
-        overlapping = list(
-            self.bookings.filter(
-                status__in=['pending', 'confirmed'],
-                check_in__lt=check_out,
-                check_out__gt=check_in,
-            )
-        )
-        if not overlapping:
-            return total
-
-        days = min(365, (check_out - check_in).days)
-        max_occupied = 0
-        for offset in range(days):
-            day = check_in + datetime.timedelta(days=offset)
-            occ = sum(
-                (b.units_reserved or 1)
-                for b in overlapping
-                if b.check_in <= day < b.check_out
-            )
-            if occ > max_occupied:
-                max_occupied = occ
-        return max(0, total - max_occupied)
+            return sum(rt.total_units for rt in self.room_types.filter(is_active=True)) if self.room_types.exists() else self.total_units
+        if self.room_types.exists():
+            return sum(available_rooms(self, check_in, check_out, rt) for rt in self.room_types.filter(is_active=True))
+        return available_rooms(self, check_in, check_out)
 
 
 class AccommodationImage(models.Model):
@@ -258,40 +228,11 @@ class RoomType(models.Model):
         return f"{self.price_per_night_aoa:,.0f} Kz".replace(',', ' ')
 
     def get_available_units(self, check_in=None, check_out=None, exclude_booking_pk=None):
-        """
-        Calcula o número exacto de unidades disponíveis desta tipologia no intervalo [check_in, check_out).
-        Analisa a ocupação noite a noite entre check_in e check_out considerando reservas 'pending' e 'confirmed'.
-        Reservas 'cancelled' libertam imediatamente o inventário.
-        """
-        total = max(0, self.total_units or 0)
-        if not self.is_active or total == 0:
+        if not self.is_active or not self.accommodation.is_active or self.accommodation.is_demo:
             return 0
         if not check_in or not check_out or check_out <= check_in:
-            return total
-
-        qs = self.bookings.filter(
-            status__in=['pending', 'confirmed'],
-            check_in__lt=check_out,
-            check_out__gt=check_in,
-        )
-        if exclude_booking_pk:
-            qs = qs.exclude(pk=exclude_booking_pk)
-        overlapping = list(qs)
-        if not overlapping:
-            return total
-
-        days = min(365, (check_out - check_in).days)
-        max_occupied = 0
-        for offset in range(days):
-            day = check_in + datetime.timedelta(days=offset)
-            occ = sum(
-                (b.units_reserved or 1)
-                for b in overlapping
-                if b.check_in <= day < b.check_out
-            )
-            if occ > max_occupied:
-                max_occupied = occ
-        return max(0, total - max_occupied)
+            return self.total_units
+        return available_rooms(self.accommodation, check_in, check_out, self, exclude_booking=exclude_booking_pk)
 
 
 class Booking(models.Model):
@@ -339,6 +280,7 @@ class Booking(models.Model):
     def __str__(self):
         return f"Reserva {self.reference_code} — {self.guest_name} ({self.accommodation.name})"
 
+    @direct_reservation("accommodation", "accommodation")
     def save(self, *args, **kwargs):
         if not self.reference_code:
             code = f"DB-{uuid.uuid4().hex[:16].upper()}"
@@ -492,6 +434,12 @@ class TripOrderItem(models.Model):
         verbose_name='Política de Cancelamento'
     )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='Estado do Item')
+    # Historical items had neither an allocated room nor explicit occupancy dates.
+    inventory_managed = models.BooleanField(default=False, editable=False)
+    inventory_start = models.DateField(null=True, blank=True, editable=False)
+    inventory_end = models.DateField(null=True, blank=True, editable=False)
+    inventory_units = models.PositiveSmallIntegerField(default=1, editable=False)
+    inventory_room_type = models.ForeignKey(RoomType, on_delete=models.PROTECT, null=True, blank=True, editable=False, related_name='journey_items')
     decline_reason = models.CharField(max_length=250, blank=True, verbose_name='Motivo de Recusa / Indisponibilidade')
     replaced_by_title = models.CharField(max_length=200, blank=True, verbose_name='Substituído por')
 
@@ -499,13 +447,36 @@ class TripOrderItem(models.Model):
         verbose_name = 'Item da Reserva Única'
         verbose_name_plural = 'Itens da Reserva Única'
         ordering = ['day_number', 'id']
+        indexes = [models.Index(fields=['item_type', 'item_id', 'status'], name='journey_inventory_idx')]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(inventory_managed=False) | (
+                models.Q(inventory_start__isnull=False, inventory_end__isnull=False, inventory_units__gt=0)
+                & models.Q(inventory_end__gt=models.F('inventory_start'))
+            ), name='journey_inventory_valid'),
+        ]
 
     def __str__(self):
         return f"{self.get_item_type_display()}: {self.title} ({self.get_status_display()})"
 
     def save(self, *args, **kwargs):
-        self.subtotal_aoa = (self.unit_price_aoa or 0) * (self.quantity or 1)
-        super().save(*args, **kwargs)
+        with transaction.atomic():
+            # Existing legacy items remain visible but cannot be represented as allocated.
+            if self.inventory_managed:
+                old = type(self).objects.filter(pk=self.pk).first() if self.pk else None
+                keys = [(self.item_type, self.item_id)]
+                if old:
+                    keys.append((old.item_type, old.item_id))
+                product = lock_products(keys)[self.item_type, self.item_id]
+                changed = old is None or not old.inventory_managed or old.item_id != self.item_id or old.item_type != self.item_type or old.day_number != self.day_number or old.status not in ACTIVE
+                if self.status in ACTIVE and changed:
+                    allocate_item(self, product)
+                    if kwargs.get('update_fields') is not None:
+                        kwargs['update_fields'] = set(kwargs['update_fields']) | {
+                            'inventory_managed', 'inventory_start', 'inventory_end', 'inventory_units',
+                            'inventory_room_type', 'unit_price_aoa', 'quantity', 'title', 'subtotal_aoa',
+                        }
+            self.subtotal_aoa = (self.unit_price_aoa or 0) * (self.quantity or 1)
+            super().save(*args, **kwargs)
 
     @property
     def formatted_unit_price_aoa(self):
@@ -514,3 +485,41 @@ class TripOrderItem(models.Model):
     @property
     def formatted_subtotal_aoa(self):
         return f"{self.subtotal_aoa:,.0f} Kz".replace(',', ' ')
+
+
+class PaymentIntent(models.Model):
+    """Provider-neutral reconciliation record. Does not initiate a charge."""
+    order = models.OneToOneField(TripOrder, on_delete=models.PROTECT, related_name='payment_intent')
+    provider = models.SlugField(max_length=50)
+    external_id = models.CharField(max_length=120)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    currency = models.CharField(max_length=3, default='AOA')
+    state = models.CharField(max_length=12, choices=[
+        ('pending', 'Pendente'), ('captured', 'Captura verificada'), ('refunded', 'Reembolso integral verificado'),
+    ], default='pending')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['provider', 'external_id'], name='payment_intent_provider_ref_unique'),
+            models.CheckConstraint(condition=models.Q(amount__gt=0, currency='AOA'), name='payment_intent_positive_aoa'),
+            models.CheckConstraint(condition=models.Q(state__in=['pending', 'captured', 'refunded']), name='payment_intent_state_valid'),
+        ]
+
+
+class PaymentEvent(models.Model):
+    """Append-only proof digest for an authenticated, normalized adapter event."""
+    intent = models.ForeignKey(PaymentIntent, on_delete=models.PROTECT, related_name='events')
+    provider = models.SlugField(max_length=50)
+    event_id = models.CharField(max_length=120)
+    kind = models.CharField(max_length=12, choices=[('captured', 'Captura'), ('refunded', 'Reembolso integral')])
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    payload_digest = models.CharField(max_length=64)
+    received_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['provider', 'event_id'], name='payment_event_provider_id_unique'),
+            models.CheckConstraint(condition=models.Q(amount__gt=0, kind__in=['captured', 'refunded']), name='payment_event_valid'),
+        ]

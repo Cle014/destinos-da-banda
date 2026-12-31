@@ -174,3 +174,8 @@ MIN_MODULE_ITEMS_PER_PROVINCE = config('MIN_MODULE_ITEMS_PER_PROVINCE', default=
 STALE_RECORD_DAYS = config('STALE_RECORD_DAYS', default=60, cast=int)
 LONG_DISTANCE_THRESHOLD_KM = config('LONG_DISTANCE_THRESHOLD_KM', default=55, cast=int)
 AVERAGE_ROAD_SPEED_KMH = config('AVERAGE_ROAD_SPEED_KMH', default=50, cast=int)
+
+# P1: normalized internal adapter contract, disabled until an authorized PSP exists.
+PAYMENT_ADAPTER_ENABLED = config("PAYMENT_ADAPTER_ENABLED", default=False, cast=bool)
+PAYMENT_ADAPTER_PROVIDER = config("PAYMENT_ADAPTER_PROVIDER", default="")
+PAYMENT_ADAPTER_SECRET = config("PAYMENT_ADAPTER_SECRET", default="")

@@ -38,13 +38,15 @@ if RENDER_EXTERNAL_HOSTNAME:
     if render_origin not in CSRF_TRUSTED_ORIGINS:
         CSRF_TRUSTED_ORIGINS.append(render_origin)
 
-# Base de dados: usa DATABASE_URL (PostgreSQL no Render) ou SQLite como fallback
+# PostgreSQL obrigatório em produção: inventário depende de bloqueios de linhas.
 _database_url = os.environ.get('DATABASE_URL')
 if _database_url:
     import dj_database_url
     DATABASES = {
         'default': dj_database_url.parse(_database_url, conn_max_age=600, ssl_require=True)
     }
+if DATABASES['default']['ENGINE'] != 'django.db.backends.postgresql':
+    raise ImproperlyConfigured('P1 exige PostgreSQL em produção; configure DATABASE_URL.')
 
 # WhiteNoise em produção: não falhar se algum CSS referenciar asset externo/opcional
 WHITENOISE_MANIFEST_STRICT = False
@@ -92,12 +94,17 @@ if ADMIN_URL in ('admin/', 'django-admin/') or DASHBOARD_URL == 'painel/':
     )
 
 # =============================================================
-# CACHE em produção (a configurar com Redis futuramente)
+# CACHE partilhada: não usar contadores LocMemCache por worker em produção.
+# O Redis deve estar configurado fora do repositório; não existe fallback silencioso.
 # =============================================================
-# Por agora usa cache em memória — na fase 8 migrar para Redis
+_redis_url = config('REDIS_URL', default='')
+if not _redis_url.startswith(('redis://', 'rediss://')):
+    raise ImproperlyConfigured('P1 exige REDIS_URL partilhado para limitar pedidos em produção.')
 CACHES = {
     'default': {
-        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': _redis_url,
+        'KEY_PREFIX': 'destinos-banda',
     }
 }
 
@@ -148,3 +155,6 @@ LOGGING = {
         },
     },
 }
+
+# P1 adapter is staging-only until a real PSP has been integrated and audited.
+PAYMENT_ADAPTER_ENABLED = False
