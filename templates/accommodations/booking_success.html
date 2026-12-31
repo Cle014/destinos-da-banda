@@ -1,8 +1,9 @@
 {% extends 'base.html' %}
 {% load static %}
 
-{% block title %}Reserva Confirmada — {{ ref_code }}{% endblock %}
+{% block title %}Pedido de reserva registado{% endblock %}
 
+{% block meta_robots %}<meta name="robots" content="noindex, nofollow, noarchive">{% endblock %}
 {% block content %}
 <div class="container py-5 my-4">
     <div class="row justify-content-center">
@@ -17,7 +18,7 @@
 
             <h1 class="h3 fw-bold mb-2">Pedido de Reserva Registado!</h1>
             <p class="text-muted mb-4">
-                O seu pedido foi recebido com sucesso. Seguem os dados do seu comprovativo de reserva:
+                O seu pedido foi recebido com sucesso. Seguem os dados do seu resumo do pedido (aguarda confirmação; não é comprovativo de pagamento):
             </p>
 
             <div class="bg-white p-4 rounded-4 border shadow-sm text-start mb-4">
@@ -60,18 +61,20 @@
             </div>
 
             <div class="d-flex flex-column gap-2 mb-4">
+                {% if whatsapp_url %}
                 <a href="{{ whatsapp_url }}" target="_blank" rel="noopener noreferrer"
                    class="btn btn-success py-2 fw-bold d-flex align-items-center justify-content-center gap-2">
                     <i class="fab fa-whatsapp fa-lg"></i>
-                    Confirmar Imediatamente por WhatsApp
+                    Contactar o alojamento pelo WhatsApp
                 </a>
+                {% endif %}
                 <a href="{% url 'accommodations:list' %}" class="btn btn-outline-secondary">
                     Explorar outros Alojamentos
                 </a>
             </div>
 
             <small class="text-muted">
-                Um resumo foi registado na nossa plataforma. A equipa do alojamento entrará em contacto para finalizar os detalhes de pagamento e check-in.
+                Um resumo foi registado na nossa plataforma. O pedido aguarda revisão e confirmação do alojamento. Não efetuou nenhum pagamento.
             </small>
 
         </div>

@@ -254,9 +254,9 @@
                         <div class="order-sub-card">
                             <div class="d-flex justify-content-between align-items-center mb-1">
                                 <div>
-                                    <strong>{{ rev.guest_name }}</strong>
+                                    <strong>Viajante</strong>
                                     <span class="badge bg-success-subtle text-success border ms-2" style="font-size:0.68rem;">
-                                        Reserva #{{ rev.booking_reference }}
+                                        Avaliação de uma estadia
                                     </span>
                                 </div>
                                 <div class="text-warning small fw-bold">{{ rev.rating }} ★</div>
@@ -269,10 +269,10 @@
 
                     <form method="post" action="{% url 'accommodations:review' acc.slug %}" class="border-top pt-3">
                         {% csrf_token %}
-                        <h4 class="h6 fw-bold mb-2">Avaliar com Código de Reserva Concluída</h4>
+                        <h4 class="h6 fw-bold mb-2">Avaliar uma estadia concluída na sua conta ou sessão de reserva</h4>
                         <div class="row g-2 mb-2">
                             <div class="col-sm-7">
-                                <input type="text" name="booking_reference" required class="form-control form-control-sm" placeholder="Código da Reserva (ex: DB-A1B2C3)">
+                                <input type="text" name="booking_reference" required class="form-control form-control-sm" placeholder="Código privado da reserva">
                             </div>
                             <div class="col-sm-5">
                                 <select name="rating" class="form-select form-select-sm" aria-label="Classificação">
@@ -318,6 +318,9 @@
                         {% endif %}
                     </div>
 
+                    {% if is_dict or acc.is_demo %}
+                    <p class="alert alert-warning small">Ficha demonstrativa. Não aceita reservas reais.</p>
+                    {% else %}
                     <form method="post" action="{% url 'accommodations:book' acc.slug %}" id="bookingForm">
                         {% csrf_token %}
 
@@ -394,17 +397,20 @@
                         </div>
 
                         <button type="submit" class="btn btn-primary-custom w-100 justify-content-center py-2 fs-6" {% if acc_available_units <= 0 %}disabled{% endif %}>
-                            <i class="fas fa-calendar-check me-2" aria-hidden="true"></i> Confirmar Reserva Online
+                            <i class="fas fa-calendar-check me-2" aria-hidden="true"></i> Enviar pedido de reserva
                         </button>
                     </form>
+                    {% endif %}
 
+                    {% if not is_dict and not acc.is_demo and acc.contact_whatsapp %}
                     <div class="text-center mt-3 pt-3 border-top">
-                        <a href="https://wa.me/{{ acc.contact_whatsapp|default:'+244923111222'|cut:'+'|cut:' ' }}?text=Ol%C3%A1!%20Gostaria%20de%20informa%C3%A7%C3%B5es%20sobre%20{{ acc.name|urlencode }}"
+                        <a href="https://wa.me/{{ acc.contact_whatsapp|cut:'+'|cut:' ' }}?text=Ol%C3%A1!%20Gostaria%20de%20informa%C3%A7%C3%B5es%20sobre%20{{ acc.name|urlencode }}"
                            target="_blank" rel="noopener noreferrer"
                            class="btn btn-outline-success btn-sm w-100">
                             <i class="fab fa-whatsapp me-1" aria-hidden="true"></i> Falar com a Recepção via WhatsApp
                         </a>
                     </div>
+                    {% endif %}
                 </div>
             </div>
 
@@ -447,7 +453,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function recalculate() {
-        if (!checkIn.value || !checkOut.value) return;
+        if (!checkIn || !checkOut || !nightsCount || !totalPriceCalc || !checkIn.value || !checkOut.value) return;
         const d1 = new Date(checkIn.value);
         const d2 = new Date(checkOut.value);
         const diffDays = Math.ceil((d2 - d1) / (1000 * 60 * 60 * 24));

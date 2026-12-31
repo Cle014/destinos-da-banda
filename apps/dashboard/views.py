@@ -7,6 +7,7 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import user_passes_test
 from django.core.cache import cache
+from django.core.exceptions import PermissionDenied
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
@@ -50,6 +51,19 @@ def is_admin_or_staff(user):
 # ---------------------------------------------------------------------------
 # Protecção contra força bruta
 # ---------------------------------------------------------------------------
+
+def _require_model_permission(request, model, action):
+    opts = model._meta
+    if not request.user.has_perm(f'{opts.app_label}.{action}_{opts.model_name}'):
+        raise PermissionDenied
+
+
+def _visible_reservations(request, queryset):
+    opts = queryset.model._meta
+    if request.user.has_perm(f'{opts.app_label}.view_{opts.model_name}'):
+        return queryset
+    return queryset.none()
+
 
 def _client_ip(request):
     return request.META.get('REMOTE_ADDR', 'unknown')
@@ -273,8 +287,8 @@ def dashboard_home(request):
         'min_threshold': min_threshold,
     }
 
-    recent_bookings = Booking.objects.select_related('accommodation').order_by('-created_at')[:50]
-    recent_trip_orders = TripOrder.objects.prefetch_related('items').order_by('-created_at')[:50]
+    recent_bookings = _visible_reservations(request, Booking.objects.select_related('accommodation').order_by('-created_at'))[:50]
+    recent_trip_orders = _visible_reservations(request, TripOrder.objects.prefetch_related('items').order_by('-created_at'))[:50]
     destinations = Destination.objects.select_related('category').order_by('-is_featured', '-created_at')
     categories = Category.objects.order_by('order', 'name')
     accommodations = Accommodation.objects.order_by('-is_featured', '-created_at')
@@ -316,8 +330,8 @@ def dashboard_home(request):
         'trip_order_form': TripOrderForm(),
         'room_types': RoomType.objects.select_related('accommodation').all(),
         'articles': CulturalArticle.objects.select_related('destination', 'related_tour').all(),
-        'tour_bookings': EventBooking.objects.select_related('event').order_by('-created_at')[:50],
-        'visit_bookings': DestinationVisitBooking.objects.select_related('destination').order_by('-created_at')[:50],
+        'tour_bookings': _visible_reservations(request, EventBooking.objects.select_related('event').order_by('-created_at'))[:50],
+        'visit_bookings': _visible_reservations(request, DestinationVisitBooking.objects.select_related('destination').order_by('-created_at'))[:50],
     }
     return render(request, 'dashboard/dashboard.html', context)
 
@@ -352,6 +366,8 @@ def record_edit(request, model_key, pk):
         return redirect('dashboard:home')
 
     model_cls, form_cls, label, return_tab = EDIT_REGISTRY[model_key]
+    if model_cls in (Booking, TripOrder, EventBooking, DestinationVisitBooking):
+        _require_model_permission(request, model_cls, "change" if request.method == "POST" else "view")
     instance = get_object_or_404(model_cls, pk=pk)
 
     if request.method == 'POST':
@@ -579,6 +595,7 @@ def accommodation_toggle(request, pk):
 @require_POST
 @user_passes_test(is_admin_or_staff, login_url='dashboard:login')
 def booking_add(request):
+    _require_model_permission(request, Booking, 'add')
     form = BookingForm(request.POST)
     if form.is_valid():
         booking = form.save()
@@ -591,6 +608,7 @@ def booking_add(request):
 @require_POST
 @user_passes_test(is_admin_or_staff, login_url='dashboard:login')
 def booking_update_status(request, pk):
+    _require_model_permission(request, Booking, 'change')
     booking = get_object_or_404(Booking, pk=pk)
     new_status = request.POST.get('status')
     if new_status in dict(Booking.STATUS_CHOICES):
@@ -605,6 +623,7 @@ def booking_update_status(request, pk):
 @require_POST
 @user_passes_test(is_admin_or_staff, login_url='dashboard:login')
 def booking_delete(request, pk):
+    _require_model_permission(request, Booking, 'delete')
     booking = get_object_or_404(Booking, pk=pk)
     ref = booking.reference_code
     booking.delete()
@@ -793,6 +812,7 @@ def article_toggle(request, pk):
 @require_POST
 @user_passes_test(is_admin_or_staff, login_url='dashboard:login')
 def tour_booking_add(request):
+    _require_model_permission(request, EventBooking, 'add')
     form = EventBookingForm(request.POST)
     if form.is_valid():
         tb = form.save()
@@ -805,6 +825,7 @@ def tour_booking_add(request):
 @require_POST
 @user_passes_test(is_admin_or_staff, login_url='dashboard:login')
 def tour_booking_update_status(request, pk):
+    _require_model_permission(request, EventBooking, 'change')
     tb = get_object_or_404(EventBooking, pk=pk)
     new_status = request.POST.get('status')
     if new_status in dict(EventBooking.STATUS_CHOICES):
@@ -819,6 +840,7 @@ def tour_booking_update_status(request, pk):
 @require_POST
 @user_passes_test(is_admin_or_staff, login_url='dashboard:login')
 def tour_booking_delete(request, pk):
+    _require_model_permission(request, EventBooking, 'delete')
     tb = get_object_or_404(EventBooking, pk=pk)
     ref = tb.reference_code
     tb.delete()
@@ -829,6 +851,7 @@ def tour_booking_delete(request, pk):
 @require_POST
 @user_passes_test(is_admin_or_staff, login_url='dashboard:login')
 def visit_booking_add(request):
+    _require_model_permission(request, DestinationVisitBooking, 'add')
     form = DestinationVisitBookingForm(request.POST)
     if form.is_valid():
         vb = form.save()
@@ -841,6 +864,7 @@ def visit_booking_add(request):
 @require_POST
 @user_passes_test(is_admin_or_staff, login_url='dashboard:login')
 def visit_booking_update_status(request, pk):
+    _require_model_permission(request, DestinationVisitBooking, 'change')
     vb = get_object_or_404(DestinationVisitBooking, pk=pk)
     new_status = request.POST.get('status')
     if new_status in dict(DestinationVisitBooking.STATUS_CHOICES):
@@ -855,6 +879,7 @@ def visit_booking_update_status(request, pk):
 @require_POST
 @user_passes_test(is_admin_or_staff, login_url='dashboard:login')
 def visit_booking_delete(request, pk):
+    _require_model_permission(request, DestinationVisitBooking, 'delete')
     vb = get_object_or_404(DestinationVisitBooking, pk=pk)
     ref = vb.reference_code
     vb.delete()
@@ -865,6 +890,7 @@ def visit_booking_delete(request, pk):
 @require_POST
 @user_passes_test(is_admin_or_staff, login_url='dashboard:login')
 def trip_order_add(request):
+    _require_model_permission(request, TripOrder, 'add')
     form = TripOrderForm(request.POST)
     if form.is_valid():
         order = form.save()
@@ -877,8 +903,12 @@ def trip_order_add(request):
 @require_POST
 @user_passes_test(is_admin_or_staff, login_url='dashboard:login')
 def trip_order_update_status(request, pk):
+    _require_model_permission(request, TripOrder, 'change')
     order = get_object_or_404(TripOrder, pk=pk)
     new_status = request.POST.get('status')
+    if order.items.exists():
+        messages.error(request, 'O estado global de uma jornada com itens é calculado pelos estados dos serviços.')
+        return redirect(f"{reverse('dashboard:home')}?tab=bookings")
     if new_status in dict(TripOrder.STATUS_CHOICES):
         order.status = new_status
         order.save(update_fields=['status'])
@@ -891,6 +921,7 @@ def trip_order_update_status(request, pk):
 @require_POST
 @user_passes_test(is_admin_or_staff, login_url='dashboard:login')
 def trip_order_delete(request, pk):
+    _require_model_permission(request, TripOrder, 'delete')
     order = get_object_or_404(TripOrder, pk=pk)
     ref = order.reference_code
     order.delete()

@@ -2,6 +2,8 @@ from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db.models import Q
+from django.db import transaction, IntegrityError
+from apps.accommodations.access import owns_reservation
 from django.views.decorators.http import require_POST
 from apps.accommodations.models import TripOrder, TripOrderItem
 from .models import GuiaTuristico, Especialidade, AvaliacaoGuia
@@ -69,15 +71,15 @@ def guide_detail(request, slug):
     return render(request, 'guides/detail.html', context)
 
 @require_POST
+@transaction.atomic
 def guide_avaliar(request, slug):
     """
     Mecanismo de Confiança (Fase 2.5):
     Avaliações só podem ser submetidas mediante o Código de uma Reserva Concluída
     (TripOrder com item 'guide' concluído para este guia).
     """
-    guide = get_object_or_404(GuiaTuristico, slug=slug, activo=True)
+    guide = get_object_or_404(GuiaTuristico.objects.select_for_update(), slug=slug, activo=True)
     booking_ref = request.POST.get('booking_reference', '').strip().upper()
-    contact_check = request.POST.get('contact_verify', '').strip().lower()
 
     if not booking_ref:
         messages.error(request, 'Indique o Código de Reserva Concluída (ex: DB-XXXXXX) para avaliar este guia.')
@@ -87,25 +89,17 @@ def guide_avaliar(request, slug):
         order__reference_code__iexact=booking_ref,
         item_type='guide',
         item_id=guide.pk,
-    ).filter(
-        Q(status='completed') | Q(order__status='completed')
+        status='completed',
     ).first()
 
-    if not completed_item:
-        messages.error(
-            request,
-            f"O código '{booking_ref}' não corresponde a uma reserva concluída com o guia {guide.nome}. "
-            "Apenas viajantes com reservas concluídas podem publicar avaliações."
-        )
+    if not completed_item or not owns_reservation(request, completed_item.order):
+        messages.error(request, 'Não foi possível validar uma reserva concluída da sua titularidade.')
         return redirect('guides:detail', slug=slug)
 
     order = completed_item.order
-    if contact_check and (contact_check not in order.guest_email.lower() and contact_check not in order.guest_phone.lower()):
-        messages.error(request, 'O email ou telefone informado não coincide com o titular da reserva concluída.')
-        return redirect('guides:detail', slug=slug)
 
     if guide.avaliacoes.filter(booking_reference__iexact=booking_ref).exists():
-        messages.info(request, f'A reserva #{booking_ref} já submeteu uma avaliação para este guia.')
+        messages.info(request, 'Esta reserva já foi avaliada.')
         return redirect('guides:detail', slug=slug)
 
     try:
@@ -121,16 +115,16 @@ def guide_avaliar(request, slug):
             guia=guide,
             utilizador=request.user if request.user.is_authenticated else None,
             booking_reference=order.reference_code,
-            reviewer_name=order.guest_name,
+            reviewer_name="Viajante verificado",
             comentario=comentario,
             **scores,
         )
         avaliacao.full_clean()
         avaliacao.save()
-        messages.success(request, f'Avaliação verificada da reserva #{order.reference_code} publicada com sucesso!')
+        messages.success(request, 'Avaliação verificada publicada com sucesso!')
     except (ValueError, TypeError, ValidationError):
         messages.error(request, 'Dados de avaliação inválidos. As classificações devem estar entre 1 e 5.')
-    except Exception:
+    except IntegrityError:
         messages.error(request, 'Erro ao submeter a avaliação. Tente novamente.')
 
     return redirect('guides:detail', slug=slug)

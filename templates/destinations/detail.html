@@ -253,6 +253,9 @@
                     </div>
 
                     <!-- Formulário de Agendamento / Reserva de Visita -->
+                    {% if destination.is_demo %}
+                    <p class="alert alert-warning small">Ficha demonstrativa. Não aceita pedidos reais.</p>
+                    {% else %}
                     <form method="post" action="{% url 'destinations:visit_book' destination.slug %}" class="mb-3">
                         {% csrf_token %}
                         <h3 class="h6 fw-bold mb-2">
@@ -293,15 +296,18 @@
                         </div>
 
                         <button type="submit" class="btn btn-primary-custom w-100 justify-content-center py-2 fw-bold">
-                            <i class="fas fa-check-circle me-2" aria-hidden="true"></i> Confirmar Agendamento de Visita
+                            <i class="fas fa-check-circle me-2" aria-hidden="true"></i> Solicitar Agendamento de Visita
                         </button>
                     </form>
+                    {% endif %}
 
                     <div class="d-flex flex-column gap-2 pt-2 border-top">
+                        {% if whatsapp_url %}
                         <a href="{{ whatsapp_url }}" target="_blank" rel="noopener noreferrer"
                            class="btn btn-outline-success btn-sm py-2 fw-semibold d-flex align-items-center justify-content-center gap-2">
                             <i class="fab fa-whatsapp" aria-hidden="true"></i> Contactar Anfitrião no WhatsApp
                         </a>
+                        {% endif %}
                         <a href="{% url 'destinations:list' %}" class="btn btn-outline-secondary btn-sm py-2">
                             <i class="fas fa-arrow-left me-1" aria-hidden="true"></i> Voltar a Visitas & Destinos
                         </a>
@@ -326,7 +332,9 @@ document.addEventListener('DOMContentLoaded', function () {
         attribution: '© OpenStreetMap © CARTO',
         maxZoom: 18,
     }).addTo(map);
-    L.marker([lat, lng]).addTo(map).bindPopup("<strong>{{ destination.name|escapejs }}</strong>").openPopup();
+    const popup = document.createElement('strong');
+    popup.textContent = "{{ destination.name|escapejs }}";
+    L.marker([lat, lng]).addTo(map).bindPopup(popup).openPopup();
 });
 </script>
 {% endif %}

@@ -268,7 +268,9 @@
                         {% endif %}
                     </div>
 
-                    {% if not is_dict and available_spots > 0 %}
+                    {% if is_dict or event.is_demo %}
+                    <p class="alert alert-warning small">Ficha demonstrativa. Não aceita inscrições reais.</p>
+                    {% elif not is_dict and event.status != "finished" and available_spots > 0 %}
                     <!-- Formulário de Reserva / Inscrição Direta na Tour -->
                     <form method="post" action="{% url 'events:book' event.slug %}" class="mb-3">
                         {% csrf_token %}
@@ -307,7 +309,7 @@
                         </div>
 
                         <button type="submit" class="btn btn-primary-custom w-100 py-2 fw-bold justify-content-center">
-                            <i class="fas fa-calendar-check me-2" aria-hidden="true"></i> Confirmar Reserva de Tour
+                            <i class="fas fa-calendar-check me-2" aria-hidden="true"></i> Solicitar Reserva de Tour
                         </button>
                     </form>
                     {% elif not is_dict %}
@@ -328,10 +330,12 @@
                             </button>
                         </form>
                         {% endif %}
+                        {% if whatsapp_url %}
                         <a href="{{ whatsapp_url }}" target="_blank" rel="noopener noreferrer"
                            class="btn btn-outline-success btn-sm py-2 fw-semibold d-flex align-items-center justify-content-center gap-2">
                             <i class="fab fa-whatsapp" aria-hidden="true"></i> Falar com o Organizador no WhatsApp
                         </a>
+                        {% endif %}
                     </div>
                 </div>
             </div>
@@ -355,7 +359,12 @@ document.addEventListener('DOMContentLoaded', function () {
         attribution: '© OpenStreetMap © CARTO',
         maxZoom: 18,
     }).addTo(map);
-    L.marker([lat, lng]).addTo(map).bindPopup("<strong>{{ event.title|escapejs }}</strong><br>{{ event.location_venue|escapejs }}").openPopup();
+    const popup = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = "{{ event.title|escapejs }}";
+    const venue = document.createTextNode("{{ event.location_venue|escapejs }}");
+    popup.append(title, document.createElement('br'), venue);
+    L.marker([lat, lng]).addTo(map).bindPopup(popup).openPopup();
 });
 </script>
 {% endif %}

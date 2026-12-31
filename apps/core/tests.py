@@ -8,7 +8,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from apps.accommodations.models import Accommodation, Booking
+from apps.accommodations.models import Accommodation, Booking, TripOrder, TripOrderItem
 from apps.dashboard.forms import CategoryForm, DestinationQuickForm
 from apps.destinations.models import Category, Destination, destination_image_path
 from apps.guides.models import AvaliacaoGuia, GuiaTuristico, guide_photo_path
@@ -175,7 +175,7 @@ class AdminAndDashboardAccessControlTests(TestCase):
         self.assertEqual(res.status_code, 200)
         html = res.content.decode('utf-8')
         self.assertNotIn(reverse('admin:login'), html)
-        self.assertIn(reverse('dashboard:login'), html)
+        self.assertNotIn(reverse('dashboard:login'), html)
 
 
 class GuideReviewValidationTests(TestCase):
@@ -191,6 +191,13 @@ class GuideReviewValidationTests(TestCase):
         )
 
     def test_rejects_out_of_range_and_non_integer_ratings(self):
+        order = TripOrder.objects.create(
+            customer=self.user, guest_name='Titular', guest_email='titular@example.test',
+            guest_phone='+244923000000', start_date=datetime.date(2026, 1, 1),
+            end_date=datetime.date(2026, 1, 3), status='completed',
+        )
+        TripOrderItem.objects.create(order=order, item_type='guide', item_id=self.guide.pk,
+                                     title=self.guide.nome, status='completed')
         self.client.force_login(self.user)
         url = reverse('guides:avaliar', kwargs={'slug': self.guide.slug})
 
@@ -200,6 +207,7 @@ class GuideReviewValidationTests(TestCase):
 
         # Classificação acima do limite (999)
         self.client.post(url, {
+            'booking_reference': order.reference_code,
             'classificacao': 999,
             'pontualidade': 5,
             'simpatia': 5,
@@ -210,6 +218,7 @@ class GuideReviewValidationTests(TestCase):
 
         # Classificação abaixo do limite (0)
         self.client.post(url, {
+            'booking_reference': order.reference_code,
             'classificacao': 0,
             'pontualidade': 5,
             'simpatia': 5,
@@ -220,6 +229,7 @@ class GuideReviewValidationTests(TestCase):
 
         # Classificação inválida não numérica
         self.client.post(url, {
+            'booking_reference': order.reference_code,
             'classificacao': 'cinco',
             'pontualidade': 5,
             'simpatia': 5,
@@ -230,6 +240,7 @@ class GuideReviewValidationTests(TestCase):
 
         # Classificação válida (4)
         self.client.post(url, {
+            'booking_reference': order.reference_code,
             'classificacao': 4,
             'pontualidade': 5,
             'simpatia': 4,

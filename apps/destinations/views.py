@@ -9,6 +9,8 @@ from django.core.validators import validate_email
 from django.db.models import F, Q
 from django.shortcuts import render, get_object_or_404, redirect
 from django.views.decorators.http import require_POST
+from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.cache import never_cache
 
 from .models import Destination, Category, DestinationVisitBooking, CulturalArticle
 from .filters import DestinationFilter
@@ -87,9 +89,10 @@ def destination_detail(request, slug):
         visit_date = datetime.date.today() + datetime.timedelta(days=2)
 
     available_spots = destination.get_available_visit_spots(visit_date)
-    phone = destination.contact_whatsapp or destination.contact_phone or '+244923410100'
+    phone = '' if destination.is_demo else (destination.contact_whatsapp or destination.contact_phone or '')
     wa_msg = f"Olá! Gostaria de agendar uma visita a '{destination.name}' ({destination.get_province_display()})."
-    wa_url = f"https://wa.me/{phone.replace('+', '').replace(' ', '')}?text={quote(wa_msg)}"
+    clean_phone = re.sub(r"[^0-9]", "", phone)
+    wa_url = f"https://wa.me/{clean_phone}?text={quote(wa_msg)}" if clean_phone else ""
 
     context = {
         'page_title': destination.name,
@@ -107,10 +110,12 @@ def destination_detail(request, slug):
     return render(request, 'destinations/detail.html', context)
 
 
+@sensitive_post_parameters('visitor_name', 'visitor_email', 'visitor_phone', 'notes')
+@never_cache
 @require_POST
 def destination_visit_book(request, slug):
     """Reserva de Visita ou Experiência de Agroturismo com verificação real de capacidade."""
-    destination = get_object_or_404(Destination, slug=slug, status='published')
+    destination = get_object_or_404(Destination, slug=slug, status='published', is_demo=False)
 
     visitor_name = request.POST.get('visitor_name', '').strip()
     visitor_email = request.POST.get('visitor_email', '').strip()
@@ -170,13 +175,13 @@ def destination_visit_book(request, slug):
         visit_date=visit_date,
         participants_count=participants_count,
         notes=notes,
-        status='confirmed',
+        status='pending',
     )
 
     messages.success(
         request,
-        f"Visita #{booking.reference_code} agendada para {visit_date.strftime('%d/%m/%Y')} "
-        f"({participants_count} participante(s)) com {destination.host_name or destination.name}!",
+        f"Pedido de visita #{booking.reference_code} registado para {visit_date.strftime('%d/%m/%Y')} "
+        f"({participants_count} participante(s)); aguarda confirmação!",
     )
     return redirect('destinations:detail', slug=slug)
 
