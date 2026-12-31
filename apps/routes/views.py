@@ -23,6 +23,7 @@ from django.views.decorators.http import require_POST
 from apps.destinations.models import Destination
 from apps.accommodations.models import Accommodation, TripOrder, TripOrderItem
 from apps.accommodations.inventory import InventoryError, lock_products
+from apps.accommodations.holds import hold_elapsed
 from apps.accommodations.access import customer_for, remember_guest_reservation, require_reservation_access, owns_reservation, audit_log
 from apps.events.models import Event
 from apps.guides.models import GuiaTuristico
@@ -735,7 +736,7 @@ def trip_order_detail(request, reference_code):
             has_declined = True
             if can_modify:
                 alts = _find_alternatives_for_item(item, order.province)
-        items_with_alts.append({'item': item, 'alternatives': alts})
+        items_with_alts.append({'item': item, 'alternatives': alts, 'hold_elapsed': (order.payment_status == 'awaiting' and not hasattr(order, 'payment_intent') and hold_elapsed(item))})
     response = render(request, 'routes/order_detail.html', {
         'page_title': 'Jornada privada',
         'order': order,
@@ -770,7 +771,7 @@ def trip_order_replace_item(request, reference_code, item_id):
         request, get_object_or_404(TripOrder.objects.select_for_update(), reference_code=reference_code)
     )
     item = get_object_or_404(TripOrderItem, pk=item_id, order=order)
-    if not _order_mutable(order) or item.status != 'declined':
+    if not _order_mutable(order) or item.status != 'declined' or item.hold_expired_at:
         return HttpResponse('A alteração requer revisão da equipa de reservas.', status=409)
     new_id = request.POST.get('replacement_id', '').strip()
     if not re.fullmatch(r'[1-9][0-9]{0,17}', new_id):

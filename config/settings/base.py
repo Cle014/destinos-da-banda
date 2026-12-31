@@ -94,7 +94,10 @@ USE_TZ = True  # Sempre usar timezone-aware datetimes
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 STATICFILES_DIRS = [BASE_DIR / 'static']
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+}
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
@@ -179,3 +182,15 @@ AVERAGE_ROAD_SPEED_KMH = config('AVERAGE_ROAD_SPEED_KMH', default=50, cast=int)
 PAYMENT_ADAPTER_ENABLED = config("PAYMENT_ADAPTER_ENABLED", default=False, cast=bool)
 PAYMENT_ADAPTER_PROVIDER = config("PAYMENT_ADAPTER_PROVIDER", default="")
 PAYMENT_ADAPTER_SECRET = config("PAYMENT_ADAPTER_SECRET", default="")
+
+# P2: release new provisional inventory after an explicit configurable time.
+HOLD_TTL_HOURS = config("HOLD_TTL_HOURS", default=24, cast=int)
+if not 1 <= HOLD_TTL_HOURS <= 168:
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured("HOLD_TTL_HOURS deve estar entre 1 e 168.")
+
+
+# P2 customer activation/recovery — disabled without explicit configuration.
+CUSTOMER_EMAIL_ENABLED = config("CUSTOMER_EMAIL_ENABLED", default=False, cast=bool)
+CUSTOMER_PUBLIC_BASE_URL = config("CUSTOMER_PUBLIC_BASE_URL", default="")
+PASSWORD_RESET_TIMEOUT = 3600

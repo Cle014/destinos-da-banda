@@ -45,12 +45,12 @@ FALLBACK_ACCOMMODATIONS = [
         'bathrooms': 1,
         'amenities': ['wifi', 'ar_condicionado', 'pequeno_almoco', 'restaurante', 'estacionamento', 'seguranca_24h'],
         'display_image': 'https://images.unsplash.com/photo-1566073771259-6a8506099945?w=1000&q=80',
-        'contact_phone': '+244 923 410 100',
-        'contact_whatsapp': '+244923410100',
+        'contact_phone': '',
+        'contact_whatsapp': '',
         'is_featured': True,
         'is_verified': True,
         'verification_criteria': 'Licença Hoteleira INFOTUR, NIF e vistoria presencial no Huambo',
-        'is_demo': False,
+        'is_demo': True,
     },
 ]
 
@@ -466,20 +466,14 @@ def accommodation_book(request, slug):
     else:
         return redirect('accommodations:detail', slug=slug)
 
-    msg_text = (
-        f"Olá! Fiz um pedido de reserva no Destinos da Banda.\n"
-        f"Alojamento: {acc_name}\n"
-        f"Referência: {ref_code}\n"
-        f"Nome: {guest_name}\n"
-        f"Entrada: {check_in.strftime('%d/%m/%Y')} | Saída: {check_out.strftime('%d/%m/%Y')} ({nights} noites)\n"
-        f"Hóspedes: {guests_count} | Unidades: {units_reserved}\n"
-        f"Total Estimado: {total_aoa:,.0f} Kz"
-    )
+    # External contact links must not embed names, dates or reservation identifiers.
+    msg_text = "Olá! Gostaria de obter informações sobre a disponibilidade do alojamento no Destinos da Banda."
     clean_phone = re.sub(r'[^0-9]', '', whatsapp_phone)
 
     context = {
         'page_title': 'Confirmação da Pré-Reserva',
         'ref_code': ref_code,
+        'hold_expires_at': booking.hold_expires_at,
         'guest_name': guest_name,
         'guest_email': guest_email,
         'guest_phone': guest_phone,

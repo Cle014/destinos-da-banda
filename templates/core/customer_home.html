@@ -1,0 +1,45 @@
+{% extends 'core/customer_base.html' %}
+{% block title %}Meus pedidos{% endblock %}
+{% block content %}
+<section class="account-heading">
+    <div>
+        <h1>Meus pedidos</h1>
+        <p>Acompanhe alojamentos, visitas, eventos e jornadas num só lugar.</p>
+    </div>
+    <a class="button button-outline" href="{% url 'routes:planner' %}">Planear viagem</a>
+</section>
+{% if not customer %}
+<section class="notice callout">
+    <div><strong>Guarde o acesso aos seus pedidos.</strong><p>Os pedidos anónimos só estão disponíveis neste navegador. Entre numa conta para os associar.</p></div>
+    <a class="button" href="{% url 'core:customer_login' %}">Entrar na conta</a>
+</section>
+{% elif guest_count %}
+<section class="notice callout">
+    <div><strong>{{ guest_count }} pedido(s) neste navegador</strong><p>Associe apenas os pedidos que lhe pertencem. Depois poderá consultá-los noutros dispositivos.</p></div>
+    <form method="post" action="{% url 'core:customer_claim' %}">{% csrf_token %}<button class="button" type="submit">Associar à minha conta</button></form>
+</section>
+{% endif %}
+<section aria-labelledby="reservations-heading">
+    <div class="section-header"><h2 id="reservations-heading">Reservas e jornadas</h2><span>{{ records|length }} pedido(s)</span></div>
+    {% if records %}
+    <div class="reservation-grid">
+        {% for record in records %}
+        <article class="reservation-card">
+            <div class="reservation-top"><span class="reservation-kind">{{ record.kind }}</span><span class="status status-{{ record.state }}">{{ record.status }}</span></div>
+            <h3>{{ record.title }}</h3>
+            <dl class="details">
+                <div><dt>Referência</dt><dd><code>{{ record.reference }}</code></dd></div>
+                <div><dt>Data</dt><dd>{{ record.start|date:"d/m/Y" }}{% if record.end %} — {{ record.end|date:"d/m/Y" }}{% endif %}</dd></div>
+                <div><dt>Valor do pedido</dt><dd>{{ record.cost|floatformat:2 }} Kz</dd></div>
+                {% if record.expires %}<div><dt>Prazo de confirmação</dt><dd>{{ record.expires|date:"d/m/Y H:i" }}</dd></div>{% endif %}
+            </dl>
+            {% if record.url %}<a class="button button-outline" href="{{ record.url }}">Acompanhar jornada</a>{% endif %}
+        </article>
+        {% endfor %}
+    </div>
+    <p class="small-note">Mostram-se até 50 pedidos recentes por tipo e os pedidos desta sessão. Os valores são informativos; não constituem um comprovativo de pagamento. A disponibilidade depende da confirmação dos parceiros.</p>
+    {% else %}
+    <div class="empty"><h3>Ainda não existem pedidos disponíveis</h3><p>Os pedidos que criar ficam aqui. Reservas antigas sem prova de titularidade necessitam de reconciliação pela equipa.</p><a class="button" href="{% url 'routes:planner' %}">Explorar e planear</a></div>
+    {% endif %}
+</section>
+{% endblock %}

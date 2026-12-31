@@ -1,0 +1,9 @@
+{% extends 'core/customer_base.html' %}
+{% block title %}Pedido recebido{% endblock %}
+{% block content %}
+<section class="auth-panel">
+    <h1>Pedido recebido</h1>
+    <p>Se o endereço for elegível, receberá um link por email. Verifique também a pasta de spam. Por segurança, não confirmamos a existência de uma conta.</p>
+    <a class="button" href="{% url 'core:customer_login' %}">Voltar ao início de sessão</a>
+</section>
+{% endblock %}

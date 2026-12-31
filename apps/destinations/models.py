@@ -1,3 +1,5 @@
+from apps.accommodations.catalog import guard_catalog
+from django.conf import settings
 import uuid
 
 from django.db import models
@@ -338,6 +340,7 @@ class Destination(models.Model):
     def __str__(self):
         return f"{self.name} ({self.get_province_display()})"
 
+    @guard_catalog("destination")
     def save(self, *args, **kwargs):
         if not self.slug:
             base_slug = slugify(self.name)
@@ -439,7 +442,7 @@ class DestinationVisitBooking(models.Model):
     ]
 
     reference_code = models.CharField(max_length=20, unique=True, editable=False, verbose_name='Código de Visita')
-    destination = models.ForeignKey(Destination, on_delete=models.CASCADE, related_name='visit_bookings', verbose_name='Destino / Fazenda')
+    destination = models.ForeignKey(Destination, on_delete=models.PROTECT, related_name='visit_bookings', verbose_name='Destino / Fazenda')
     visitor_name = models.CharField(max_length=150, verbose_name='Nome do Visitante')
     visitor_email = models.EmailField(verbose_name='Email')
     visitor_phone = models.CharField(max_length=30, verbose_name='Telefone / WhatsApp')
@@ -448,6 +451,9 @@ class DestinationVisitBooking(models.Model):
     total_price_aoa = models.DecimalField(max_digits=12, decimal_places=2, default=0, verbose_name='Total (Kz)')
     notes = models.TextField(blank=True, verbose_name='Observações')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='confirmed', verbose_name='Estado')
+    customer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, editable=False)
+    hold_expires_at = models.DateTimeField(null=True, blank=True, editable=False, db_index=True)
+    hold_expired_at = models.DateTimeField(null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

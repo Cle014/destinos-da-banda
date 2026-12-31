@@ -1,0 +1,81 @@
+:root {
+  color-scheme: light;
+  --ink: #17342a;
+  --muted: #52635b;
+  --primary: #14533b;
+  --primary-hover: #0e402e;
+  --paper: #fff;
+  --canvas: #f5f5ed;
+  --line: #d3dcd5;
+  --focus: #9b5308;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font: 16px/1.55 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+a { color: var(--primary); text-underline-offset: .2em; }
+a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.skip { position: absolute; top: -10rem; left: 1rem; background: var(--paper); padding: .75rem; z-index: 5; }
+.skip:focus { top: .5rem; }
+.account-container { width: min(1120px, calc(100% - 2rem)); margin-inline: auto; }
+.account-header { background: var(--paper); border-bottom: 1px solid var(--line); }
+.account-nav { display: flex; align-items: center; justify-content: space-between; gap: 1.2rem; min-height: 76px; }
+.brand { font-size: 1.3rem; font-weight: 800; text-decoration: none; color: var(--ink); white-space: nowrap; letter-spacing: -.04em; }
+.brand span { color: #9b5308; }
+.account-nav nav { display: flex; align-items: center; gap: 1.2rem; flex-wrap: wrap; }
+.account-nav nav form { margin: 0; }
+.text-button { border: 0; background: none; color: var(--primary); font: inherit; text-decoration: underline; cursor: pointer; padding: .25rem; }
+.content { min-height: 72vh; padding-block: clamp(2rem, 6vw, 4.5rem); }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.12; letter-spacing: -.045em; }
+h2 { font-size: 1.35rem; letter-spacing: -.02em; }
+h3 { font-size: 1.2rem; overflow-wrap: anywhere; line-height: 1.35; }
+p { color: var(--muted); }
+.account-heading { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
+.account-heading p { margin-top: .65rem; }
+.button { display: inline-flex; justify-content: center; align-items: center; background: var(--primary); color: white; border: 1px solid var(--primary); border-radius: .6rem; min-height: 44px; padding: .65rem 1.2rem; text-decoration: none; font: inherit; font-weight: 650; cursor: pointer; white-space: normal; }
+.button:hover { background: var(--primary-hover); color: white; }
+.button-outline { color: var(--primary); background: transparent; }
+.button-outline:hover { background: #e3ebe6; color: var(--ink); }
+.notice { background: #e5ede5; border: 1px solid #b8cebd; border-radius: .8rem; padding: 1.15rem; color: var(--ink); margin-bottom: 1rem; }
+.notice-error { background: #fff0ea; border-color: #e1ae9c; color: #8f291c; }
+.callout { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin-block: 1.3rem 2rem; }
+.callout p { margin-top: .3rem; }
+.section-header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; margin-block: 2rem 1rem; }
+.section-header span, .reservation-kind, .small-note { color: var(--muted); font-size: .9rem; }
+.reservation-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 1rem; }
+.reservation-card, .auth-panel, .empty { background: var(--paper); border: 1px solid var(--line); border-radius: 1rem; padding: clamp(1rem, 3vw, 1.6rem); }
+.reservation-card { display: flex; flex-direction: column; align-items: stretch; gap: 1rem; }
+.reservation-top { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.reservation-kind { font-weight: 650; }
+.status { color: #32443b; background: #edf0eb; border-radius: 1rem; padding: .25rem .6rem; font-size: .8rem; font-weight: 650; overflow-wrap: anywhere; }
+.status-pending, .status-partial_failure { color: #744400; background: #fff0c8; }
+.status-confirmed, .status-completed { color: #124b35; background: #dcf1e3; }
+.status-expired, .status-cancelled { color: #78352e; background: #fce6e1; }
+.details { margin: 0; display: grid; gap: .55rem; }
+.details div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .15rem .75rem; border-bottom: 1px solid #e8ece8; padding-bottom: .45rem; }
+.details dt { color: var(--muted); font-size: .875rem; }
+.details dd { margin: 0; font-weight: 600; font-size: .9rem; overflow-wrap: anywhere; max-width: 100%; }
+.details code { font-family: ui-monospace, monospace; }
+.small-note { margin-top: 1rem; }
+.empty { text-align: center; padding-block: 2.5rem; }
+.empty p { max-width: 35rem; margin: .6rem auto 1.3rem; }
+.auth-panel { max-width: 520px; margin: 0 auto; padding: clamp(1.3rem, 5vw, 2rem); }
+.auth-panel h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); margin-bottom: .7rem; }
+.auth-panel p { margin-bottom: 1.2rem; }
+.account-form { display: flex; flex-direction: column; gap: 1.1rem; margin-block: 1.5rem; }
+.form-field { min-width: 0; display: grid; gap: .35rem; }
+.form-field label { font-weight: 650; }
+.form-field input { width: 100%; border: 1px solid #84988b; background: var(--paper); color: var(--ink); border-radius: .5rem; min-height: 46px; padding: .7rem; font: inherit; }
+.form-field input[aria-invalid="true"] { border-color: #9b3327; }
+.help-text { font-size: .82rem; color: var(--muted); }
+.help-text ul, .field-errors ul { padding-left: 1.2rem; margin: .3rem 0; }
+.field-errors { color: #8f291c; font-size: .9rem; }
+.auth-links { display: flex; gap: .75rem 1rem; justify-content: space-between; flex-wrap: wrap; }
+.back-link { display: inline-block; margin-top: 1rem; }
+.account-footer { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding-block: 1.4rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
+@media (max-width: 520px) {
+  .account-nav { padding-block: .7rem; flex-wrap: wrap; gap: .4rem; }
+  .account-nav nav { font-size: .9rem; }
+  .account-heading .button, .callout .button, .callout form { width: 100%; }
+  .section-header { align-items: start; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; } }

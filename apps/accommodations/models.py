@@ -1,7 +1,9 @@
+from apps.accommodations.catalog import guard_catalog, guard_room_type
 import datetime
 import uuid
 from django.conf import settings
 from django.db import models, transaction
+from .holds import prepare_hold
 from .inventory import ACTIVE, InventoryError, allocate_item, available_rooms, direct_reservation, lock_products
 from django.utils.text import slugify
 
@@ -109,6 +111,7 @@ class Accommodation(models.Model):
     def __str__(self):
         return f"{self.name} ({self.get_accommodation_type_display()}) — {self.get_province_display()}"
 
+    @guard_catalog("accommodation")
     def save(self, *args, **kwargs):
         if not self.slug:
             base = slugify(self.name) or 'alojamento'
@@ -235,6 +238,11 @@ class RoomType(models.Model):
         return available_rooms(self.accommodation, check_in, check_out, self, exclude_booking=exclude_booking_pk)
 
 
+    @guard_room_type
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+
+
 class Booking(models.Model):
     STATUS_CHOICES = [
         ('pending', 'Pendente de Confirmação'),
@@ -244,10 +252,10 @@ class Booking(models.Model):
     ]
 
     reference_code = models.CharField(max_length=20, unique=True, editable=False, verbose_name='Código de Reserva')
-    accommodation = models.ForeignKey(Accommodation, on_delete=models.CASCADE, related_name='bookings', verbose_name='Alojamento')
+    accommodation = models.ForeignKey(Accommodation, on_delete=models.PROTECT, related_name='bookings', verbose_name='Alojamento')
     room_type = models.ForeignKey(
         RoomType,
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name='bookings',
@@ -269,6 +277,8 @@ class Booking(models.Model):
     
     special_requests = models.TextField(blank=True, verbose_name='Observações / Pedidos Especiais')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='Estado da Reserva')
+    hold_expires_at = models.DateTimeField(null=True, blank=True, editable=False, db_index=True)
+    hold_expired_at = models.DateTimeField(null=True, blank=True, editable=False)
     
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='Data de Criação')
 
@@ -434,6 +444,8 @@ class TripOrderItem(models.Model):
         verbose_name='Política de Cancelamento'
     )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='Estado do Item')
+    hold_expires_at = models.DateTimeField(null=True, blank=True, editable=False, db_index=True)
+    hold_expired_at = models.DateTimeField(null=True, blank=True, editable=False)
     # Historical items had neither an allocated room nor explicit occupancy dates.
     inventory_managed = models.BooleanField(default=False, editable=False)
     inventory_start = models.DateField(null=True, blank=True, editable=False)
@@ -462,7 +474,11 @@ class TripOrderItem(models.Model):
         with transaction.atomic():
             # Existing legacy items remain visible but cannot be represented as allocated.
             if self.inventory_managed:
-                old = type(self).objects.filter(pk=self.pk).first() if self.pk else None
+                order = TripOrder.objects.select_for_update().get(pk=self.order_id)
+                self.order = order
+                old = type(self).objects.select_for_update().filter(pk=self.pk).first() if self.pk else None
+                protected = order.payment_status != 'awaiting' or hasattr(order, 'payment_intent')
+                prepare_hold(self, old, kwargs, protected=protected)
                 keys = [(self.item_type, self.item_id)]
                 if old:
                     keys.append((old.item_type, old.item_id))

@@ -1,0 +1,15 @@
+{% extends 'core/customer_base.html' %}
+{% block title %}Entrar{% endblock %}
+{% block content %}
+<section class="auth-panel">
+    <h1>Entrar na sua conta</h1>
+    <p>Consulte os pedidos associados à sua conta.</p>
+    <form method="post" class="account-form">{% csrf_token %}
+        {% include 'core/customer_fields.html' %}
+        <button type="submit" class="button">Entrar</button>
+    </form>
+    {% if email_enabled %}<div class="auth-links"><a href="{% url 'core:customer_register' %}">Criar uma conta</a><a href="{% url 'core:customer_reset' %}">Esqueci a palavra-passe</a></div>
+    {% else %}<p class="small-note">A activação de novas contas e a recuperação por email ainda não estão disponíveis.</p>{% endif %}
+    <a class="back-link" href="{% url 'core:customer_home' %}">Ver pedidos deste navegador</a>
+</section>
+{% endblock %}

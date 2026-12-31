@@ -17,16 +17,4 @@ if Destination.objects.count() == 0:
 "
 fi
 
-if [ -n "${DJANGO_SUPERUSER_USERNAME:-}" ] && [ -n "${DJANGO_SUPERUSER_PASSWORD:-}" ]; then
-  python manage.py shell -c "
-from django.contrib.auth import get_user_model
-import os
-User = get_user_model()
-u = os.environ['DJANGO_SUPERUSER_USERNAME']
-p = os.environ['DJANGO_SUPERUSER_PASSWORD']
-e = os.environ.get('DJANGO_SUPERUSER_EMAIL', 'admin@destinosdabanda.ao')
-if not User.objects.filter(username=u).exists():
-    User.objects.create_superuser(username=u, email=e, password=p)
-    print(f'Superuser {u} criado.')
-"
-fi
+# Privileged accounts are provisioned explicitly by an authorised operator.

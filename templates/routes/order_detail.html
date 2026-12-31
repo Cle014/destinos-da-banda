@@ -8,6 +8,7 @@
 
 {% block content %}
 <div class="container py-5">
+    <a href="{% url 'core:customer_home' %}" class="btn btn-outline-secondary mb-3">Meus pedidos</a>
 
     <!-- Cabeçalho da Reserva Única -->
     <div class="order-surface-card mb-4">
@@ -114,6 +115,7 @@
                         <h3 class="h6 fw-bold mb-1">{{ item.title }}</h3>
                         <div class="small text-muted mb-1">
                             Parceiro: <strong>{{ item.partner_name }}</strong> · Dia {{ item.day_number }} · Qtd: {{ item.quantity }} × {{ item.formatted_unit_price_aoa }}
+                            {% if row.hold_elapsed %}<span class="d-block text-danger fw-semibold">Prazo expirado — sem garantia de disponibilidade.</span>{% elif item.status == 'pending' and item.hold_expires_at %}<span class="d-block">Prazo: {{ item.hold_expires_at|date:"d/m/Y H:i" }}</span>{% endif %}
                             {% if item.inventory_managed %}<span class="d-block">Alocação: {{ item.inventory_units }} {% if item.item_type == "accommodation" %}unidade(s) · {{ item.inventory_start|date:"d/m/Y" }}–{{ item.inventory_end|date:"d/m/Y" }}{% elif item.item_type == "guide" %}guia · {{ item.inventory_start|date:"d/m/Y" }}–{{ item.inventory_end|date:"d/m/Y" }}{% else %}vaga(s) · {{ item.inventory_start|date:"d/m/Y" }}{% endif %}</span>{% endif %}
                         </div>
                         <div class="small text-secondary">

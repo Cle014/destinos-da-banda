@@ -10,6 +10,7 @@ from django.apps import apps
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q, Sum
+from .holds import active_direct, active_items, prepare_hold
 
 ACTIVE = ('pending', 'confirmed', 'completed')
 PRODUCTS = {
@@ -40,9 +41,9 @@ def lock_products(keys):
 
 
 def _items(kind, pk, exclude_item=None):
-    qs = _model('accommodations', 'TripOrderItem').objects.filter(
-        item_type=kind, item_id=pk, status__in=ACTIVE,
-    )
+    qs = active_items(_model('accommodations', 'TripOrderItem').objects.filter(
+        item_type=kind, item_id=pk,
+    ))
     if exclude_item:
         qs = qs.exclude(pk=exclude_item)
     return qs
@@ -66,7 +67,7 @@ def available_rooms(acc, start, end, room=None, exclude_booking=None, exclude_it
         # A property configured with room types MUST allocate a specific type.
         return 0
     total = room.total_units if room else acc.total_units
-    bookings = acc.bookings.filter(status__in=ACTIVE, check_in__lt=end, check_out__gt=start)
+    bookings = active_direct(acc.bookings.filter(check_in__lt=end, check_out__gt=start))
     if room:
         # Older unallocated bookings conservatively consume capacity of each type.
         bookings = bookings.filter(Q(room_type=room) | Q(room_type__isnull=True))
@@ -87,7 +88,7 @@ def available_rooms(acc, start, end, room=None, exclude_booking=None, exclude_it
 def available_visits(dest, day, exclude_booking=None, exclude_item=None):
     if dest.is_demo or dest.status != 'published' or _legacy_overlap('destination', dest.pk, day, day + timedelta(days=1), exclude_item):
         return 0
-    qs = dest.visit_bookings.filter(status__in=ACTIVE, visit_date=day)
+    qs = active_direct(dest.visit_bookings.filter(visit_date=day))
     if exclude_booking:
         qs = qs.exclude(pk=exclude_booking)
     direct = qs.aggregate(n=Sum('participants_count'))['n'] or 0
@@ -100,7 +101,7 @@ def available_visits(dest, day, exclude_booking=None, exclude_item=None):
 def available_event(event, exclude_booking=None, exclude_item=None):
     if event.is_demo or event.status == 'finished' or _legacy_overlap('event', event.pk, exclude_item=exclude_item):
         return 0
-    qs = event.tour_bookings.filter(status__in=ACTIVE)
+    qs = active_direct(event.tour_bookings.all())
     if exclude_booking:
         qs = qs.exclude(pk=exclude_booking)
     direct = qs.aggregate(n=Sum('participants_count'))['n'] or 0
@@ -131,6 +132,10 @@ def direct_reservation(kind, parent_field):
                     if old_pk and old_pk != pk:
                         keys.append((kind, old_pk))
                 parent = lock_products(keys)[kind, pk]
+                old = type(obj).objects.select_for_update().filter(pk=obj.pk).first() if obj.pk else None
+                if old and getattr(old, parent_field + '_id') not in {k[1] for k in keys}:
+                    raise InventoryError('O recurso foi alterado simultaneamente; tente novamente.')
+                prepare_hold(obj, old, kwargs)
                 if obj.status in ACTIVE:
                     if kind == 'accommodation':
                         room = None
