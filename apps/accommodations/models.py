@@ -1,5 +1,6 @@
 import datetime
 import uuid
+from django.conf import settings
 from django.db import models
 from django.utils.text import slugify
 
@@ -313,6 +314,7 @@ class Booking(models.Model):
     )
     units_reserved = models.PositiveSmallIntegerField(default=1, verbose_name='Nº de Unidades / Quartos')
     
+    customer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, editable=False, related_name='accommodation_bookings')
     guest_name = models.CharField(max_length=150, verbose_name='Nome do Hóspede')
     guest_email = models.EmailField(verbose_name='Email de Contacto')
     guest_phone = models.CharField(max_length=30, verbose_name='Telefone / WhatsApp')
@@ -339,9 +341,9 @@ class Booking(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.reference_code:
-            code = f"DB-{uuid.uuid4().hex[:6].upper()}"
+            code = f"DB-{uuid.uuid4().hex[:16].upper()}"
             while Booking.objects.filter(reference_code=code).exclude(pk=self.pk).exists():
-                code = f"DB-{uuid.uuid4().hex[:6].upper()}"
+                code = f"DB-{uuid.uuid4().hex[:16].upper()}"
             self.reference_code = code
         if self.check_in and self.check_out and self.check_out > self.check_in:
             self.total_nights = (self.check_out - self.check_in).days
@@ -388,13 +390,13 @@ class TripOrder(models.Model):
     ]
 
     PAYMENT_STATUS_CHOICES = [
-        ('awaiting', 'Aguarda Pagamento / Pré-Autorização'),
-        ('paid', 'Pago / Garantido'),
-        ('refunded_partial', 'Ajustado por Alteração de Item'),
+        ('awaiting', 'Aguardando confirmação de pagamento'),
+        ('unverified', 'Pagamento histórico não verificado'),
     ]
 
     reference_code = models.CharField(max_length=20, unique=True, editable=False, verbose_name='Código da Jornada')
     province = models.CharField(max_length=30, default='huambo', verbose_name='Província')
+    customer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, editable=False, related_name='trip_orders')
     guest_name = models.CharField(max_length=150, verbose_name='Nome do Viajante')
     guest_email = models.EmailField(verbose_name='Email')
     guest_phone = models.CharField(max_length=30, verbose_name='Telefone / WhatsApp')
@@ -404,9 +406,11 @@ class TripOrder(models.Model):
 
     payment_method = models.CharField(max_length=20, choices=PAYMENT_METHOD_CHOICES, default='mcx_express', verbose_name='Método de Pagamento Local')
     payment_phone = models.CharField(max_length=30, blank=True, verbose_name='Nº Multicaixa Express')
-    payment_entity = models.CharField(max_length=10, default='00542', verbose_name='Entidade Multicaixa')
-    payment_reference = models.CharField(max_length=20, blank=True, verbose_name='Referência Multicaixa')
-    payment_status = models.CharField(max_length=20, choices=PAYMENT_STATUS_CHOICES, default='paid', verbose_name='Estado do Pagamento')
+    payment_entity = models.CharField(max_length=10, blank=True, default='', editable=False, verbose_name='Entidade Multicaixa')
+    payment_reference = models.CharField(max_length=20, blank=True, editable=False, verbose_name='Referência Multicaixa')
+    payment_status = models.CharField(max_length=20, choices=PAYMENT_STATUS_CHOICES, default='awaiting', editable=False, verbose_name='Estado do Pagamento')
+
+    legacy_payment_status = models.CharField(max_length=20, blank=True, editable=False, default='', verbose_name='Estado financeiro anterior à auditoria')
 
     total_aoa = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name='Total da Reserva (Kz)')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name='Estado Global')
@@ -418,19 +422,20 @@ class TripOrder(models.Model):
         verbose_name = 'Reserva Única (Jornada)'
         verbose_name_plural = 'Reservas Únicas (Jornadas)'
         ordering = ['-created_at']
+        constraints = [models.CheckConstraint(
+            condition=models.Q(payment_status__in=['awaiting', 'unverified']),
+            name='triporder_no_unverified_payment_claim',
+        )]
 
     def __str__(self):
         return f"Jornada {self.reference_code} — {self.guest_name} ({self.get_status_display()})"
 
     def save(self, *args, **kwargs):
         if not self.reference_code:
-            code = f"DB-{uuid.uuid4().hex[:6].upper()}"
+            code = f"DB-{uuid.uuid4().hex[:16].upper()}"
             while TripOrder.objects.filter(reference_code=code).exclude(pk=self.pk).exists():
-                code = f"DB-{uuid.uuid4().hex[:6].upper()}"
+                code = f"DB-{uuid.uuid4().hex[:16].upper()}"
             self.reference_code = code
-        if not self.payment_reference:
-            num = str(uuid.uuid4().int)[:9]
-            self.payment_reference = f"{num[:3]} {num[3:6]} {num[6:9]}"
         super().save(*args, **kwargs)
 
     def recalculate_state(self):

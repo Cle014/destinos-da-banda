@@ -731,7 +731,7 @@ class TripOrderForm(forms.ModelForm):
         fields = [
             'province', 'guest_name', 'guest_email', 'guest_phone',
             'start_date', 'end_date', 'travelers_count',
-            'payment_method', 'payment_phone', 'payment_status',
+            'payment_method',
             'total_aoa', 'status', 'notes',
         ]
         widgets = {
@@ -742,12 +742,16 @@ class TripOrderForm(forms.ModelForm):
             'end_date': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}),
             'travelers_count': forms.NumberInput(attrs={'class': 'form-control', 'min': 1, 'value': 2}),
             'payment_method': forms.Select(attrs={'class': 'form-select'}),
-            'payment_phone': forms.TextInput(attrs={'class': 'form-control', 'placeholder': '+244 923 000 000'}),
-            'payment_status': forms.Select(attrs={'class': 'form-select'}),
             'total_aoa': forms.NumberInput(attrs={'class': 'form-control', 'step': '500', 'placeholder': '0'}),
             'status': forms.Select(attrs={'class': 'form-select'}),
             'notes': forms.Textarea(attrs={'class': 'form-control', 'rows': 2, 'placeholder': 'Notas da jornada...'}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk and self.instance.items.exists():
+            for field in ("status", "total_aoa", "province", "start_date", "end_date", "travelers_count", "payment_method"):
+                self.fields[field].disabled = True
 
     def clean(self):
         cleaned = super().clean()

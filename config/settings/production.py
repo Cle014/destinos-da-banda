@@ -141,5 +141,10 @@ LOGGING = {
             'handlers': ['file', 'error_file'],
             'level': 'WARNING',
         },
+        'apps.security': {
+            'handlers': ['file', 'error_file'],
+            'level': 'INFO',
+            'propagate': False,
+        },
     },
 }

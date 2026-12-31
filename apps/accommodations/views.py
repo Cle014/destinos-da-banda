@@ -11,6 +11,10 @@ from django.db.models import Avg, Q
 from django.http import Http404, HttpResponse
 from django.shortcuts import render, get_object_or_404, redirect
 from django.views.decorators.http import require_POST
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
+from django.db import transaction
+from .access import customer_for, remember_guest_reservation, owns_reservation
 
 from .models import Accommodation, RoomType, Booking, AccommodationReview, TripOrderItem
 
@@ -251,67 +255,49 @@ def accommodation_detail(request, slug):
 
 
 @require_POST
+@transaction.atomic
 def accommodation_review(request, slug):
-    """Avaliação verificada de alojamento: exige código de reserva concluída (Booking ou TripOrder)."""
-    acc = get_object_or_404(Accommodation, slug=slug, is_active=True)
-    booking_ref = request.POST.get('booking_reference', '').strip().upper()
+    acc = get_object_or_404(Accommodation.objects.select_for_update(), slug=slug, is_active=True)
+    booking_ref = request.POST.get('booking_reference', '').strip().upper()[:24]
     comment = request.POST.get('comment', '').strip()[:1000]
     try:
-        rating = max(1, min(5, int(request.POST.get('rating', 5))))
+        rating = int(request.POST.get('rating', ''))
+        if not 1 <= rating <= 5:
+            raise ValueError
     except (ValueError, TypeError):
-        rating = 5
-
-    if not booking_ref:
-        messages.error(request, 'Indique o Código da Reserva Concluída (ex: DB-XXXXXX).')
+        messages.error(request, 'Classificação inválida.')
         return redirect('accommodations:detail', slug=slug)
 
-    guest_name = None
     direct_booking = Booking.objects.filter(
-        accommodation=acc,
-        reference_code__iexact=booking_ref,
-        status='completed',
+        accommodation=acc, reference_code__iexact=booking_ref, status='completed',
     ).first()
-
-    if direct_booking:
-        guest_name = direct_booking.guest_name
-    else:
+    reservation = direct_booking if direct_booking and owns_reservation(request, direct_booking) else None
+    if reservation is None:
         trip_item = TripOrderItem.objects.select_related('order').filter(
             order__reference_code__iexact=booking_ref,
-            item_type='accommodation',
-            item_id=acc.pk,
-        ).filter(
-            Q(status='completed') | Q(order__status='completed')
+            item_type='accommodation', item_id=acc.pk, status='completed',
         ).first()
-        if trip_item:
-            guest_name = trip_item.order.guest_name
-            booking_ref = trip_item.order.reference_code
+        if trip_item and owns_reservation(request, trip_item.order):
+            reservation = trip_item.order
 
-    if not guest_name:
-        messages.error(
-            request,
-            f"O código '{booking_ref}' não corresponde a uma estadia concluída em {acc.name}. "
-            "Só reservas com estado 'Concluída' podem avaliar."
-        )
+    if reservation is None:
+        messages.error(request, 'Não foi possível validar uma estadia concluída da sua titularidade.')
         return redirect('accommodations:detail', slug=slug)
 
-    if AccommodationReview.objects.filter(accommodation=acc, booking_reference__iexact=booking_ref).exists():
-        messages.info(request, f'A reserva #{booking_ref} já avaliou este alojamento.')
-        return redirect('accommodations:detail', slug=slug)
-
-    AccommodationReview.objects.create(
-        accommodation=acc,
-        booking_reference=booking_ref,
-        guest_name=guest_name,
-        rating=rating,
-        comment=comment or 'Estadia concluída e verificada.',
+    review, created = AccommodationReview.objects.get_or_create(
+        accommodation=acc, booking_reference=reservation.reference_code,
+        defaults={'guest_name': 'Viajante verificado', 'rating': rating,
+                  'comment': comment or 'Estadia concluída e verificada.'},
     )
+    if not created:
+        messages.info(request, 'Esta reserva já foi avaliada.')
+        return redirect('accommodations:detail', slug=slug)
 
     agg = acc.reviews.aggregate(avg=Avg('rating'))
     acc.rating = round(agg['avg'] or 5.0, 1)
     acc.review_count = acc.reviews.count()
     acc.save(update_fields=['rating', 'review_count'])
-
-    messages.success(request, f'Avaliação verificada da reserva #{booking_ref} registada com sucesso!')
+    messages.success(request, 'Avaliação registada com sucesso!')
     return redirect('accommodations:detail', slug=slug)
 
 
@@ -331,6 +317,8 @@ def _booking_rate_limited(request):
     return False
 
 
+@sensitive_post_parameters("guest_name", "guest_email", "guest_phone", "special_requests")
+@never_cache
 def accommodation_book(request, slug):
     if request.method != 'POST':
         return redirect('accommodations:detail', slug=slug)
@@ -347,7 +335,7 @@ def accommodation_book(request, slug):
     fallback_match = None
     if Accommodation.objects.filter(slug=slug).exists():
         acc_instance = Accommodation.objects.filter(slug=slug, is_active=True).first()
-        if acc_instance is None:
+        if acc_instance is None or acc_instance.is_demo:
             messages.error(request, 'Este alojamento não se encontra activo para reservas.')
             return redirect('accommodations:list')
         max_allowed_guests = acc_instance.max_guests
@@ -357,7 +345,8 @@ def accommodation_book(request, slug):
         fallback_match = next((x for x in FALLBACK_ACCOMMODATIONS if x['slug'] == slug), None)
         if not fallback_match:
             raise Http404("Alojamento não encontrado.")
-        max_allowed_guests = fallback_match['max_guests']
+        messages.error(request, 'Esta ficha é ilustrativa e não aceita pedidos reais de reserva.')
+        return redirect('accommodations:detail', slug=slug)
 
     guest_name = request.POST.get('guest_name', '').strip()
     guest_email = request.POST.get('guest_email', '').strip()
@@ -448,6 +437,7 @@ def accommodation_book(request, slug):
                 return redirect('accommodations:detail', slug=slug)
 
         booking = Booking.objects.create(
+            customer=customer_for(request),
             accommodation=acc_instance,
             room_type=selected_room_type,
             units_reserved=units_reserved,
@@ -459,15 +449,13 @@ def accommodation_book(request, slug):
             guests_count=guests_count,
             special_requests=special_requests,
         )
+        remember_guest_reservation(request, booking)
         ref_code = booking.reference_code
         total_aoa = booking.total_price_aoa
         acc_name = f"{acc_instance.name} ({selected_room_type.name})" if selected_room_type else acc_instance.name
-        whatsapp_phone = acc_instance.contact_whatsapp or '+244923111222'
+        whatsapp_phone = acc_instance.contact_whatsapp or ''
     else:
-        ref_code = f"DB-{datetime.datetime.now().strftime('%M%S')}"
-        acc_name = fallback_match['name']
-        total_aoa = nights * fallback_match['price_per_night_aoa']
-        whatsapp_phone = fallback_match.get('contact_whatsapp', '+244923111222')
+        return redirect('accommodations:detail', slug=slug)
 
     msg_text = (
         f"Olá! Fiz um pedido de reserva no Destinos da Banda.\n"
@@ -494,7 +482,10 @@ def accommodation_book(request, slug):
         'nights': nights,
         'guests_count': guests_count,
         'total_aoa': total_aoa,
-        'whatsapp_url': f"https://wa.me/{clean_phone}?text={quote(msg_text)}",
+        'whatsapp_url': f"https://wa.me/{clean_phone}?text={quote(msg_text)}" if clean_phone else '',
     }
     messages.success(request, f'Pedido de reserva {ref_code} registado com sucesso!')
-    return render(request, 'accommodations/booking_success.html', context)
+    response = render(request, 'accommodations/booking_success.html', context)
+    response['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
+    response['Referrer-Policy'] = 'no-referrer'
+    return response

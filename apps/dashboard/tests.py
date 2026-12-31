@@ -1,6 +1,6 @@
 import datetime
 
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Permission, User
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
@@ -37,6 +37,7 @@ class DashboardCRUDTests(TestCase):
             password='UserPassword!2026',
             is_staff=False,
         )
+        self.staff.user_permissions.add(*Permission.objects.filter(content_type__model__in=['booking', 'triporder', 'eventbooking', 'destinationvisitbooking']))
         self.client.force_login(self.staff)
 
         self.category = Category.objects.create(
@@ -379,6 +380,8 @@ class DashboardCRUDTests(TestCase):
         })
         self.assertEqual(res.status_code, 302)
         order = TripOrder.objects.get(guest_name='Manuel Domingos')
+        self.assertEqual(order.payment_status, 'awaiting')
+        self.assertFalse(order.payment_reference)
 
         # Update status
         self.client.post(reverse('dashboard:trip_order_update_status', kwargs={'pk': order.pk}), {'status': 'confirmed'})
@@ -404,6 +407,7 @@ class DashboardCRUDTests(TestCase):
         )
         order.refresh_from_db()
         self.assertEqual(order.guest_name, 'Manuel Domingos Jr.')
+        self.assertEqual(order.payment_status, 'awaiting')
         self.assertEqual(order.status, 'completed')
 
         # Delete

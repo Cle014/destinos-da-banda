@@ -595,7 +595,7 @@
                                         <a href="{% url 'dashboard:record_edit' 'category' cat.pk %}" class="text-primary" title="Editar categoria {{ cat.name }}">
                                             <i class="fas fa-pen" style="font-size: 0.65rem;"></i>
                                         </a>
-                                        <form method="post" action="{% url 'dashboard:category_delete' cat.pk %}" class="d-inline m-0" onsubmit="return confirm('Eliminar categoria {{ cat.name }}?');">
+                                        <form method="post" action="{% url 'dashboard:category_delete' cat.pk %}" class="d-inline m-0" onsubmit="return confirm('Eliminar categoria {{ cat.name|escapejs }}?');">
                                             {% csrf_token %}
                                             <button type="submit" class="btn-close" style="font-size: 0.55rem;" aria-label="Remover"></button>
                                         </form>
@@ -663,7 +663,7 @@
                                                     <a href="{% url 'destinations:detail' d.slug %}" target="_blank" class="btn btn-sm btn-outline-secondary" title="Ver no Site">
                                                         <i class="fas fa-eye"></i>
                                                     </a>
-                                                    <form method="post" action="{% url 'dashboard:destination_delete' d.pk %}" onsubmit="return confirm('Eliminar o destino {{ d.name }}?');" class="d-inline">
+                                                    <form method="post" action="{% url 'dashboard:destination_delete' d.pk %}" onsubmit="return confirm('Eliminar o destino {{ d.name|escapejs }}?');" class="d-inline">
                                                         {% csrf_token %}
                                                         <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
                                                             <i class="fas fa-trash-alt"></i>
@@ -939,7 +939,7 @@
                                                     <a href="{% url 'accommodations:detail' acc.slug %}" target="_blank" class="btn btn-sm btn-outline-secondary" title="Ver no Site">
                                                         <i class="fas fa-eye"></i>
                                                     </a>
-                                                    <form method="post" action="{% url 'dashboard:accommodation_delete' acc.pk %}" onsubmit="return confirm('Eliminar o alojamento {{ acc.name }}?');" class="d-inline">
+                                                    <form method="post" action="{% url 'dashboard:accommodation_delete' acc.pk %}" onsubmit="return confirm('Eliminar o alojamento {{ acc.name|escapejs }}?');" class="d-inline">
                                                         {% csrf_token %}
                                                         <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
                                                             <i class="fas fa-trash-alt"></i>
@@ -1007,7 +1007,7 @@
                                                     <a href="{% url 'dashboard:record_edit' 'room_type' rt.pk %}" class="btn btn-sm btn-outline-primary" title="Editar Tipologia">
                                                         <i class="fas fa-pen"></i>
                                                     </a>
-                                                    <form method="post" action="{% url 'dashboard:room_type_delete' rt.pk %}" onsubmit="return confirm('Eliminar tipologia {{ rt.name }}?');" class="d-inline">
+                                                    <form method="post" action="{% url 'dashboard:room_type_delete' rt.pk %}" onsubmit="return confirm('Eliminar tipologia {{ rt.name|escapejs }}?');" class="d-inline">
                                                         {% csrf_token %}
                                                         <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
                                                             <i class="fas fa-trash-alt"></i>
@@ -1156,7 +1156,7 @@
                                             <a href="{% url 'dashboard:record_edit' 'booking' b.pk %}" class="btn btn-sm btn-outline-primary" title="Editar Reserva">
                                                 <i class="fas fa-pen"></i>
                                             </a>
-                                            <form method="post" action="{% url 'dashboard:booking_delete' b.pk %}" onsubmit="return confirm('Eliminar reserva #{{ b.reference_code }}?');" class="d-inline">
+                                            <form method="post" action="{% url 'dashboard:booking_delete' b.pk %}" onsubmit="return confirm('Eliminar reserva #{{ b.reference_code|escapejs }}?');" class="d-inline">
                                                 {% csrf_token %}
                                                 <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
                                                     <i class="fas fa-trash-alt"></i>
@@ -1225,12 +1225,9 @@
                                     </div>
                                     <div class="col-6 col-md-2">
                                         <label class="form-label small fw-semibold">Estado Pag.</label>
-                                        {{ trip_order_form.payment_status }}
+                                        <div class="form-control form-control-sm bg-light">Aguardando verificação</div>
                                     </div>
-                                    <div class="col-12 col-md-3">
-                                        <label class="form-label small fw-semibold">Nº Multicaixa Express</label>
-                                        {{ trip_order_form.payment_phone }}
-                                    </div>
+
                                     <div class="col-12 col-md-3">
                                         <label class="form-label small fw-semibold">Estado Global</label>
                                         {{ trip_order_form.status }}
@@ -1296,7 +1293,7 @@
                                             <a href="{% url 'dashboard:record_edit' 'trip_order' to.pk %}" class="btn btn-sm btn-outline-primary" title="Editar Jornada">
                                                 <i class="fas fa-pen"></i>
                                             </a>
-                                            <form method="post" action="{% url 'dashboard:trip_order_delete' to.pk %}" onsubmit="return confirm('Eliminar jornada #{{ to.reference_code }}?');" class="d-inline">
+                                            <form method="post" action="{% url 'dashboard:trip_order_delete' to.pk %}" onsubmit="return confirm('Eliminar jornada #{{ to.reference_code|escapejs }}?');" class="d-inline">
                                                 {% csrf_token %}
                                                 <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
                                                     <i class="fas fa-trash-alt"></i>
@@ -1412,7 +1409,7 @@
                                             <a href="{% url 'dashboard:record_edit' 'tour_booking' tb.pk %}" class="btn btn-sm btn-outline-primary" title="Editar Inscrição">
                                                 <i class="fas fa-pen"></i>
                                             </a>
-                                            <form method="post" action="{% url 'dashboard:tour_booking_delete' tb.pk %}" onsubmit="return confirm('Eliminar inscrição #{{ tb.reference_code }}?');" class="d-inline">
+                                            <form method="post" action="{% url 'dashboard:tour_booking_delete' tb.pk %}" onsubmit="return confirm('Eliminar inscrição #{{ tb.reference_code|escapejs }}?');" class="d-inline">
                                                 {% csrf_token %}
                                                 <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
                                                     <i class="fas fa-trash-alt"></i>
@@ -1530,7 +1527,7 @@
                                             <a href="{% url 'dashboard:record_edit' 'visit_booking' vb.pk %}" class="btn btn-sm btn-outline-primary" title="Editar Visita">
                                                 <i class="fas fa-pen"></i>
                                             </a>
-                                            <form method="post" action="{% url 'dashboard:visit_booking_delete' vb.pk %}" onsubmit="return confirm('Eliminar agendamento #{{ vb.reference_code }}?');" class="d-inline">
+                                            <form method="post" action="{% url 'dashboard:visit_booking_delete' vb.pk %}" onsubmit="return confirm('Eliminar agendamento #{{ vb.reference_code|escapejs }}?');" class="d-inline">
                                                 {% csrf_token %}
                                                 <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
                                                     <i class="fas fa-trash-alt"></i>
@@ -1676,7 +1673,7 @@
                                                             <a href="{% url 'dashboard:record_edit' 'route_stop' s.pk %}" class="text-primary ms-1" title="Editar paragem">
                                                                 <i class="fas fa-pen" style="font-size: 0.6rem;"></i>
                                                             </a>
-                                                            <form method="post" action="{% url 'dashboard:route_stop_delete' s.pk %}" class="d-inline m-0" onsubmit="return confirm('Remover paragem {{ s.destination.name }}?');">
+                                                            <form method="post" action="{% url 'dashboard:route_stop_delete' s.pk %}" class="d-inline m-0" onsubmit="return confirm('Remover paragem {{ s.destination.name|escapejs }}?');">
                                                                 {% csrf_token %}
                                                                 <button type="submit" class="btn-close ms-1" style="font-size: 0.5rem;" title="Remover paragem"></button>
                                                             </form>
@@ -1713,7 +1710,7 @@
                                                     <a href="{% url 'routes:detail' route.slug %}" target="_blank" class="btn btn-sm btn-outline-secondary" title="Ver no Site">
                                                         <i class="fas fa-eye"></i>
                                                     </a>
-                                                    <form method="post" action="{% url 'dashboard:route_delete' route.pk %}" onsubmit="return confirm('Eliminar a rota {{ route.name }}?');" class="d-inline">
+                                                    <form method="post" action="{% url 'dashboard:route_delete' route.pk %}" onsubmit="return confirm('Eliminar a rota {{ route.name|escapejs }}?');" class="d-inline">
                                                         {% csrf_token %}
                                                         <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
                                                             <i class="fas fa-trash-alt"></i>
@@ -1942,7 +1939,7 @@
                                                     <a href="{% url 'events:detail' ev.slug %}" target="_blank" class="btn btn-sm btn-outline-secondary" title="Ver no Site">
                                                         <i class="fas fa-eye"></i>
                                                     </a>
-                                                    <form method="post" action="{% url 'dashboard:event_delete' ev.pk %}" onsubmit="return confirm('Eliminar o evento {{ ev.title }}?');" class="d-inline">
+                                                    <form method="post" action="{% url 'dashboard:event_delete' ev.pk %}" onsubmit="return confirm('Eliminar o evento {{ ev.title|escapejs }}?');" class="d-inline">
                                                         {% csrf_token %}
                                                         <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
                                                             <i class="fas fa-trash-alt"></i>
@@ -2124,7 +2121,7 @@
                                                     <a href="{% url 'destinations:article_detail' art.slug %}" target="_blank" class="btn btn-sm btn-outline-secondary" title="Ver no Site">
                                                         <i class="fas fa-eye"></i>
                                                     </a>
-                                                    <form method="post" action="{% url 'dashboard:article_delete' art.pk %}" onsubmit="return confirm('Eliminar o artigo {{ art.title }}?');" class="d-inline">
+                                                    <form method="post" action="{% url 'dashboard:article_delete' art.pk %}" onsubmit="return confirm('Eliminar o artigo {{ art.title|escapejs }}?');" class="d-inline">
                                                         {% csrf_token %}
                                                         <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
                                                             <i class="fas fa-trash-alt"></i>
@@ -2255,7 +2252,7 @@
                                                     <a href="{% url 'dashboard:record_edit' 'gallery' item.pk %}" class="btn btn-sm btn-outline-primary" title="Editar">
                                                         <i class="fas fa-pen"></i>
                                                     </a>
-                                                    <form method="post" action="{% url 'dashboard:gallery_delete' item.pk %}" onsubmit="return confirm('Eliminar {{ item.title }} da galeria?');" class="d-inline">
+                                                    <form method="post" action="{% url 'dashboard:gallery_delete' item.pk %}" onsubmit="return confirm('Eliminar {{ item.title|escapejs }} da galeria?');" class="d-inline">
                                                         {% csrf_token %}
                                                         <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
                                                             <i class="fas fa-trash-alt"></i>
@@ -2392,7 +2389,7 @@
                                         <a href="{% url 'dashboard:record_edit' 'specialty' esp.pk %}" class="text-primary" title="Editar especialidade {{ esp.nome }}">
                                             <i class="fas fa-pen" style="font-size: 0.65rem;"></i>
                                         </a>
-                                        <form method="post" action="{% url 'dashboard:specialty_delete' esp.pk %}" class="d-inline m-0" onsubmit="return confirm('Eliminar especialidade {{ esp.nome }}?');">
+                                        <form method="post" action="{% url 'dashboard:specialty_delete' esp.pk %}" class="d-inline m-0" onsubmit="return confirm('Eliminar especialidade {{ esp.nome|escapejs }}?');">
                                             {% csrf_token %}
                                             <button type="submit" class="btn-close" style="font-size: 0.55rem;" aria-label="Remover"></button>
                                         </form>
@@ -2471,7 +2468,7 @@
                                                     <a href="{% url 'guides:detail' g.slug %}" target="_blank" class="btn btn-sm btn-outline-secondary" title="Ver no Site">
                                                         <i class="fas fa-eye"></i>
                                                     </a>
-                                                    <form method="post" action="{% url 'dashboard:guide_delete' g.pk %}" onsubmit="return confirm('Eliminar o guia {{ g.nome }}?');" class="d-inline">
+                                                    <form method="post" action="{% url 'dashboard:guide_delete' g.pk %}" onsubmit="return confirm('Eliminar o guia {{ g.nome|escapejs }}?');" class="d-inline">
                                                         {% csrf_token %}
                                                         <button type="submit" class="btn btn-sm btn-outline-danger" title="Eliminar">
                                                             <i class="fas fa-trash-alt"></i>

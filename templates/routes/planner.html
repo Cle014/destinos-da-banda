@@ -31,7 +31,7 @@
                     <a href="{{ whatsapp_share_url }}" target="_blank" rel="noopener" class="btn btn-sm btn-success rounded-pill px-3">
                         <i class="fab fa-whatsapp me-1"></i> Enviar por WhatsApp
                     </a>
-                    <button type="button" class="btn btn-sm btn-outline-light rounded-pill px-3" onclick="navigator.clipboard.writeText('{{ share_url }}'); this.innerHTML='<i class=\'fas fa-check me-1\'></i> Copiado!';">
+                    <button type="button" class="btn btn-sm btn-outline-light rounded-pill px-3" onclick="navigator.clipboard.writeText('{{ share_url|escapejs }}'); this.innerHTML='<i class=\'fas fa-check me-1\'></i> Copiado!';">
                         <i class="fas fa-link me-1"></i> Copiar Link
                     </button>
                 </div>
@@ -358,7 +358,7 @@
                     <div class="sp-total-banner mb-3">
                         <div class="d-flex justify-content-between align-items-baseline">
                             <div>
-                                <div class="small text-white-50">Total Estimado</div>
+                                <div class="small text-white-50">Total Estimado do plano</div>
                                 <div class="fs-3 fw-bold" style="color: #FDBA74;">{{ formatted_grand_total }}</div>
                             </div>
                             <div class="text-end">
@@ -377,15 +377,15 @@
 
                         <!-- Itens Incluídos (Checklist Limpa) -->
                         <div class="mb-3">
-                            <div class="small fw-bold text-muted mb-2">O que está incluído (desmarque o que não quiser reservar agora):</div>
+                            <div class="small fw-bold text-muted mb-2">Serviços do plano (os exemplos demonstrativos não podem ser reservados):</div>
                             <div class="d-flex flex-column gap-2" style="max-height: 240px; overflow-y: auto;">
                                 {% for item in checkout_items %}
                                 <label class="d-flex justify-content-between align-items-center p-2 rounded-3 border bg-light cursor-pointer">
                                     <span class="d-flex align-items-center gap-2 min-w-0">
-                                        <input class="form-check-input m-0 flex-shrink-0" type="checkbox" name="item_keys" value="{{ item.key }}" checked>
+                                        <input class="form-check-input m-0 flex-shrink-0" type="checkbox" name="item_keys" value="{{ item.key }}" {% if item.is_demo %}disabled{% else %}checked{% endif %}>
                                         <span class="small text-truncate">
                                             <strong class="d-block text-dark text-truncate">{{ item.title }}</strong>
-                                            <span class="text-muted" style="font-size: 0.72rem;">{{ item.item_type_label }} · {{ item.quantity_label }}</span>
+                                            <span class="text-muted" style="font-size: 0.72rem;">{{ item.item_type_label }} · {{ item.quantity_label }}{% if item.is_demo %} · Demonstração (não reservável){% endif %}</span>
                                         </span>
                                     </span>
                                     <strong class="small text-success text-nowrap ms-2">{{ item.formatted_subtotal_aoa }}</strong>
@@ -396,13 +396,13 @@
 
                         <!-- Botão que Abre os Dados de Reserva ou Submete -->
                         <button class="btn btn-primary-custom w-100 justify-content-center py-2 fw-bold" type="button" id="openBookingFieldsBtn" data-bs-toggle="collapse" data-bs-target="#bookingFieldsCollapse" aria-expanded="false">
-                            <i class="fas fa-check-circle me-2"></i> Reservar Esta Viagem
+                            <i class="fas fa-check-circle me-2"></i> Solicitar Esta Viagem
                         </button>
 
                         <!-- Passo Final Retrátil: Dados do Viajante & Pagamento -->
                         <div class="collapse mt-3" id="bookingFieldsCollapse">
                             <div class="p-3 rounded-3 border bg-light">
-                                <h3 class="h6 fw-bold mb-2">Os Seus Dados para Confirmação</h3>
+                                <h3 class="h6 fw-bold mb-2">Os Seus Dados para o Pedido</h3>
 
                                 <div class="mb-2">
                                     <label class="form-label small fw-semibold mb-1">Nome Completo *</label>
@@ -421,7 +421,7 @@
                                 </div>
 
                                 <div class="mb-2">
-                                    <label class="form-label small fw-semibold mb-1">Como prefere pagar?</label>
+                                    <label class="form-label small fw-semibold mb-1">Preferência de pagamento (sem cobrança)</label>
                                     <div class="row g-2">
                                         <div class="col-6">
                                             <label class="p-2 border rounded-3 bg-white d-block small w-100">
@@ -444,14 +444,14 @@
                                 </div>
 
                                 <button type="submit" class="btn btn-success w-100 py-2 fw-bold">
-                                    <i class="fas fa-lock me-1"></i> Confirmar Reserva ({{ formatted_grand_total }})
+                                    <i class="fas fa-lock me-1"></i> Enviar Pedido (total recalculado)
                                 </button>
                             </div>
                         </div>
                     </form>
 
                     <div class="d-flex justify-content-between align-items-center mt-3 pt-2 border-top small text-muted" style="font-size: 0.75rem;">
-                        <span><i class="fas fa-shield-alt text-success me-1"></i>Cancelamento flexível</span>
+                        <span><i class="fas fa-shield-alt text-success me-1"></i>Pedido sujeito a confirmação</span>
                         <a href="{{ whatsapp_share_url }}" target="_blank" rel="noopener" class="text-success fw-semibold text-decoration-none">
                             <i class="fab fa-whatsapp me-1"></i>Guardar no WhatsApp
                         </a>
@@ -503,9 +503,13 @@ document.addEventListener('DOMContentLoaded', function () {
             iconSize: [28, 28],
             iconAnchor: [14, 14],
         });
-        L.marker([p.lat, p.lng], { icon: icon })
-            .addTo(map)
-            .bindPopup('<strong>Dia ' + p.day + ': ' + p.name + '</strong><br><small>' + p.leg_km + ' km (~' + p.leg_minutes + ' min)</small>');
+        const popup = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = 'Dia ' + p.day + ': ' + p.name;
+        const detail = document.createElement('small');
+        detail.textContent = p.leg_km + ' km (~' + p.leg_minutes + ' min)';
+        popup.append(title, document.createElement('br'), detail);
+        L.marker([p.lat, p.lng], { icon: icon }).addTo(map).bindPopup(popup);
     });
     if (latlngs.length > 1) {
         L.polyline(latlngs, { color: '#2D3B2E', weight: 3, dashArray: '6, 8' }).addTo(map);

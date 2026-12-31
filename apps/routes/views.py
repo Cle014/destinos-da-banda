@@ -2,19 +2,27 @@ import datetime
 import json
 import math
 import re
+from decimal import Decimal
 from urllib.parse import quote, urlencode
 
 from django.conf import settings
 from django.contrib import messages
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
-from django.http import JsonResponse
+from django.db import transaction
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import render, get_object_or_404, redirect
 from django.urls import reverse
+from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_POST
 
 from apps.destinations.models import Destination
 from apps.accommodations.models import Accommodation, TripOrder, TripOrderItem
+from apps.accommodations.access import customer_for, remember_guest_reservation, require_reservation_access, owns_reservation, audit_log
 from apps.events.models import Event
 from apps.guides.models import GuiaTuristico
 from apps.gallery.models import GalleryItem
@@ -76,7 +84,8 @@ def _resolve_plan_item(item_type, item_id=None, slug=None):
                 return _resolve_plan_item('destination', item_id=dest.pk)
 
     if item_type == 'destination':
-        obj = Destination.objects.filter(pk=item_id).first() if item_id else Destination.objects.filter(slug=slug).first()
+        qs = Destination.objects.filter(status='published')
+        obj = qs.filter(pk=item_id).first() if item_id else qs.filter(slug=slug).first()
         if not obj:
             return None
         return {
@@ -100,7 +109,8 @@ def _resolve_plan_item(item_type, item_id=None, slug=None):
         }
 
     if item_type == 'accommodation':
-        obj = Accommodation.objects.filter(pk=item_id).first() if item_id else Accommodation.objects.filter(slug=slug).first()
+        qs = Accommodation.objects.filter(is_active=True)
+        obj = qs.filter(pk=item_id).first() if item_id else qs.filter(slug=slug).first()
         if not obj:
             return None
         return {
@@ -124,7 +134,8 @@ def _resolve_plan_item(item_type, item_id=None, slug=None):
         }
 
     if item_type == 'guide':
-        obj = GuiaTuristico.objects.filter(pk=item_id).first() if item_id else GuiaTuristico.objects.filter(slug=slug).first()
+        qs = GuiaTuristico.objects.filter(activo=True)
+        obj = qs.filter(pk=item_id).first() if item_id else qs.filter(slug=slug).first()
         if not obj:
             return None
         return {
@@ -137,7 +148,7 @@ def _resolve_plan_item(item_type, item_id=None, slug=None):
             'partner_name': f"{obj.nome} ({obj.municipio or obj.get_provincia_display()})",
             'province': obj.provincia,
             'province_label': obj.get_provincia_display(),
-            'unit_price_aoa': float(obj.preco_dia_aoa or 45000),
+            'unit_price_aoa': float(obj.preco_dia_aoa or 0),
             'price_range_aoa': obj.formatted_price_range_aoa,
             'lat': -12.7761,
             'lng': 15.7391,
@@ -148,7 +159,8 @@ def _resolve_plan_item(item_type, item_id=None, slug=None):
         }
 
     if item_type == 'event':
-        obj = Event.objects.filter(pk=item_id).first() if item_id else Event.objects.filter(slug=slug).first()
+        qs = Event.objects.exclude(status='finished')
+        obj = qs.filter(pk=item_id).first() if item_id else qs.filter(slug=slug).first()
         if not obj:
             return None
         return {
@@ -174,6 +186,14 @@ def _resolve_plan_item(item_type, item_id=None, slug=None):
     return None
 
 
+def _safe_plan_redirect(request, candidate):
+    if candidate and url_has_allowed_host_and_scheme(
+        candidate, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return candidate
+    return reverse('routes:planner')
+
+
 @require_POST
 def plan_add_item(request):
     """Adiciona ou substitui uma ficha (destino, alojamento, guia, evento ou galeria) no plano."""
@@ -181,7 +201,7 @@ def plan_add_item(request):
     item_id = request.POST.get('item_id', '').strip()
     slug = request.POST.get('slug', '').strip()
     province = request.POST.get('province', '').strip()
-    next_url = request.POST.get('next') or request.META.get('HTTP_REFERER') or reverse('routes:planner')
+    next_url = _safe_plan_redirect(request, request.POST.get('next') or request.META.get('HTTP_REFERER'))
 
     plan_items = list(request.session.get('trip_plan_items', []))
     removed_keys = list(request.session.get('trip_plan_removed_keys', []))
@@ -200,7 +220,7 @@ def plan_add_item(request):
 
     resolved = _resolve_plan_item(
         item_type,
-        item_id=int(item_id) if item_id.isdigit() else None,
+        item_id=int(item_id) if re.fullmatch(r'[1-9][0-9]{0,17}', item_id) else None,
         slug=slug or None,
     )
     if not resolved:
@@ -239,7 +259,7 @@ def plan_add_item(request):
 @require_POST
 def plan_remove_item(request):
     key = request.POST.get('key', '').strip()
-    next_url = request.POST.get('next') or reverse('routes:planner')
+    next_url = _safe_plan_redirect(request, request.POST.get('next'))
     plan_items = [x for x in request.session.get('trip_plan_items', []) if x.get('key') != key]
     removed_keys = list(request.session.get('trip_plan_removed_keys', []))
     if key and key not in removed_keys:
@@ -529,113 +549,110 @@ def trip_planner_view(request):
     return render(request, 'routes/planner.html', context)
 
 
+def _checkout_rate_limited(request):
+    key = f"journey-checkout:{request.META.get('REMOTE_ADDR', 'unknown')}"
+    timeout = settings.BOOKING_RATE_LIMIT_SECONDS
+    if cache.add(key, 1, timeout):
+        return False
+    try:
+        return cache.incr(key) > settings.BOOKING_MAX_PER_IP
+    except ValueError:
+        cache.add(key, 1, timeout)
+        return False
+
+
+def _checkout_error(request, message):
+    messages.error(request, message)
+    return redirect('routes:planner')
+
+
+@sensitive_post_parameters('guest_name', 'guest_email', 'guest_phone', 'payment_phone', 'notes')
+@never_cache
 @require_POST
 def plan_checkout_submit(request):
-    """Cria uma Reserva Única Multi-Parceiro (TripOrder + TripOrderItems) com pagamento local."""
+    """Regista um pedido pendente; não cobra nem confirma a disponibilidade."""
+    if _checkout_rate_limited(request):
+        return HttpResponse('Demasiados pedidos. Tente novamente mais tarde.', status=429)
     guest_name = request.POST.get('guest_name', '').strip()
     guest_email = request.POST.get('guest_email', '').strip()
     guest_phone = request.POST.get('guest_phone', '').strip()
-    province = request.POST.get('province', 'huambo').strip() or 'huambo'
-    start_str = request.POST.get('start_date', '').strip()
-    end_str = request.POST.get('end_date', '').strip()
-    payment_method = request.POST.get('payment_method', 'mcx_express').strip()
-    payment_phone = request.POST.get('payment_phone', '').strip() or guest_phone
+    province = request.POST.get('province', '').strip()
+    payment_method = request.POST.get('payment_method', '').strip()
     notes = request.POST.get('notes', '').strip()[:1000]
     item_keys = request.POST.getlist('item_keys')
 
     if not guest_name or len(guest_name) > 150:
-        messages.error(request, 'Indique o seu nome completo.')
-        return redirect('routes:planner')
-
+        return _checkout_error(request, 'Indique um nome completo válido.')
     try:
         validate_email(guest_email)
+        if len(guest_email) > 254:
+            raise ValidationError('Email demasiado longo.')
     except ValidationError:
-        messages.error(request, 'Indique um email válido.')
-        return redirect('routes:planner')
-
-    if not PHONE_RE.match(guest_phone):
-        messages.error(request, 'Indique um número de telefone angolano válido.')
-        return redirect('routes:planner')
-
-    try:
-        start_date = datetime.datetime.strptime(start_str, '%Y-%m-%d').date()
-        end_date = datetime.datetime.strptime(end_str, '%Y-%m-%d').date()
-        if end_date <= start_date:
-            end_date = start_date + datetime.timedelta(days=1)
-    except ValueError:
-        start_date = datetime.date.today() + datetime.timedelta(days=2)
-        end_date = start_date + datetime.timedelta(days=2)
-
-    num_days = max(1, (end_date - start_date).days)
-    try:
-        travelers = max(1, min(20, int(request.POST.get('travelers', 2))))
-    except ValueError:
-        travelers = 2
-
+        return _checkout_error(request, 'Indique um email válido.')
+    if not PHONE_RE.fullmatch(guest_phone):
+        return _checkout_error(request, 'Indique um telefone válido.')
+    if province not in dict(Destination.PROVINCE_CHOICES):
+        return _checkout_error(request, 'Seleccione uma província válida.')
     if payment_method not in dict(TripOrder.PAYMENT_METHOD_CHOICES):
-        payment_method = 'mcx_express'
+        return _checkout_error(request, 'Seleccione uma preferência de pagamento válida.')
 
-    order = TripOrder.objects.create(
-        province=province,
-        guest_name=guest_name,
-        guest_email=guest_email,
-        guest_phone=guest_phone,
-        start_date=start_date,
-        end_date=end_date,
-        travelers_count=travelers,
-        payment_method=payment_method,
-        payment_phone=payment_phone,
-        payment_status='paid' if payment_method == 'mcx_express' else 'awaiting',
-        notes=notes,
-    )
+    try:
+        start_date = datetime.date.fromisoformat(request.POST.get('start_date', ''))
+        end_date = datetime.date.fromisoformat(request.POST.get('end_date', ''))
+        num_days = (end_date - start_date).days
+        travelers = int(request.POST.get('travelers', ''))
+        if start_date < timezone.localdate() or not 1 <= num_days <= 14 or not 1 <= travelers <= 20:
+            raise ValueError
+    except (ValueError, OverflowError):
+        return _checkout_error(request, 'Indique datas futuras válidas, de 1 a 14 dias, e 1 a 20 viajantes.')
+
+    if not 1 <= len(item_keys) <= 30 or len(set(item_keys)) != len(item_keys):
+        return _checkout_error(request, 'Seleccione entre 1 e 30 serviços, sem duplicados.')
 
     resolved_list = []
-    for k in item_keys:
-        if ':' in k:
-            t_type, t_id = k.split(':', 1)
-            if t_id.isdigit():
-                res = _resolve_plan_item(t_type, item_id=int(t_id))
-                if res:
-                    resolved_list.append(res)
+    seen_types = set()
+    for key in item_keys:
+        match = re.fullmatch(r'(destination|accommodation|guide|event):([1-9][0-9]{0,17})', key)
+        if not match:
+            return _checkout_error(request, 'Selecção inválida.')
+        item_type, item_id = match.groups()
+        res = _resolve_plan_item(item_type, item_id=int(item_id))
+        if not res or res['province'] != province or res['is_demo']:
+            return _checkout_error(request, 'Um dos serviços não está disponível para pedidos reais nesta província.')
+        if item_type in ('guide', 'accommodation') and item_type in seen_types:
+            return _checkout_error(request, 'Seleccione apenas um guia e um alojamento.')
+        price = Decimal(str(res['unit_price_aoa']))
+        if price < 0:
+            return _checkout_error(request, 'Preço de serviço inválido.')
+        qty = num_days if item_type in ('guide', 'accommodation') else travelers
+        if price * qty > Decimal('9999999999.99'):
+            return _checkout_error(request, 'Valor de serviço fora dos limites.')
+        seen_types.add(item_type)
+        resolved_list.append((res, price, qty))
 
-    if not resolved_list:
-        # Fallback caso o form seja submetido sem checkboxes marcadas
-        acc = Accommodation.objects.filter(is_active=True, province=province).first()
-        if acc:
-            resolved_list.append(_resolve_plan_item('accommodation', item_id=acc.pk))
-
-    day_counter = 1
-    for res in resolved_list:
-        if res['item_type'] in ('accommodation', 'guide'):
-            qty = num_days
-            d_num = 1
-        else:
-            qty = travelers
-            d_num = min(num_days, day_counter)
-            day_counter += 1
-
-        # Destinos gratuitos ficam confirmados imediatamente; parceiros comerciais iniciam confirmados ou pendentes
-        initial_status = 'confirmed' if res['unit_price_aoa'] == 0 else 'confirmed'
-
-        TripOrderItem.objects.create(
-            order=order,
-            item_type=res['item_type'],
-            item_id=res['id'],
-            item_slug=res['slug'],
-            title=res['title'],
-            partner_name=res['partner_name'],
-            day_number=d_num,
-            unit_price_aoa=res['unit_price_aoa'],
-            quantity=qty,
-            cancellation_policy=res['cancellation_policy'],
-            status=initial_status,
+    with transaction.atomic():
+        order = TripOrder.objects.create(
+            customer=customer_for(request), province=province, guest_name=guest_name,
+            guest_email=guest_email, guest_phone=guest_phone, start_date=start_date,
+            end_date=end_date, travelers_count=travelers, payment_method=payment_method,
+            payment_status='awaiting', notes=notes,
         )
+        day_counter = 1
+        for res, price, qty in resolved_list:
+            d_num = 1 if res['item_type'] in ('accommodation', 'guide') else min(num_days, day_counter)
+            if res['item_type'] not in ('accommodation', 'guide'):
+                day_counter += 1
+            TripOrderItem.objects.create(
+                order=order, item_type=res['item_type'], item_id=res['id'],
+                item_slug=res['slug'], title=res['title'][:200], partner_name=res['partner_name'][:200],
+                day_number=d_num, unit_price_aoa=price, quantity=qty,
+                cancellation_policy=res['cancellation_policy'], status='pending',
+            )
+        order.recalculate_state()
 
-    order.recalculate_state()
-    messages.success(
-        request,
-        f"Reserva única #{order.reference_code} criada com sucesso! Todos os parceiros foram notificados."
-    )
+    remember_guest_reservation(request, order)
+    audit_log.info("journey_requested order_id=%s user_id=%s", order.pk, getattr(request.user, "pk", None))
+    messages.success(request, f"Pedido #{order.reference_code} registado. Aguarda confirmação dos parceiros. Nenhum pagamento foi efetuado.")
     return redirect('routes:order_detail', reference_code=order.reference_code)
 
 
@@ -645,7 +662,7 @@ def _find_alternatives_for_item(order_item, province):
     """
     alternatives = []
     if order_item.item_type == 'accommodation':
-        qs = Accommodation.objects.filter(is_active=True, province=province).exclude(pk=order_item.item_id)[:3]
+        qs = Accommodation.objects.filter(is_active=True, is_verified=True, is_demo=False, province=province).exclude(pk=order_item.item_id)[:3]
         for a in qs:
             alternatives.append({
                 'item_type': 'accommodation',
@@ -658,7 +675,7 @@ def _find_alternatives_for_item(order_item, province):
                 'cancellation_policy': a.cancellation_policy,
             })
     elif order_item.item_type == 'guide':
-        qs = GuiaTuristico.objects.filter(activo=True, provincia=province).exclude(pk=order_item.item_id)[:3]
+        qs = GuiaTuristico.objects.filter(activo=True, verificado=True, is_demo=False, provincia=province).exclude(pk=order_item.item_id)[:3]
         for g in qs:
             alternatives.append({
                 'item_type': 'guide',
@@ -671,7 +688,7 @@ def _find_alternatives_for_item(order_item, province):
                 'cancellation_policy': g.cancellation_policy,
             })
     elif order_item.item_type == 'event':
-        qs = Event.objects.filter(province=province).exclude(pk=order_item.item_id)[:3]
+        qs = Event.objects.filter(province=province, is_verified=True, is_demo=False).exclude(status='finished').exclude(pk=order_item.item_id)[:3]
         for e in qs:
             alternatives.append({
                 'item_type': 'event',
@@ -684,7 +701,7 @@ def _find_alternatives_for_item(order_item, province):
                 'cancellation_policy': e.cancellation_policy,
             })
     elif order_item.item_type == 'destination':
-        qs = Destination.objects.filter(status='published', province=province).exclude(pk=order_item.item_id)[:3]
+        qs = Destination.objects.filter(status='published', is_verified=True, is_demo=False, province=province).exclude(pk=order_item.item_id)[:3]
         for d in qs:
             alternatives.append({
                 'item_type': 'destination',
@@ -699,128 +716,103 @@ def _find_alternatives_for_item(order_item, province):
     return alternatives
 
 
+@never_cache
 def trip_order_detail(request, reference_code):
-    """Página da Reserva Única Multi-Parceiro com gestão de falha parcial e alternativas."""
-    order = get_object_or_404(TripOrder, reference_code=reference_code)
+    """Dados privados: só o titular ou staff com permissão de leitura."""
+    order = require_reservation_access(
+        request, get_object_or_404(TripOrder, reference_code=reference_code), allow_staff=True
+    )
     items_with_alts = []
     has_declined = False
-
+    can_modify = owns_reservation(request, order) and _order_mutable(order)
     for item in order.items.all():
         alts = []
         if item.status == 'declined':
             has_declined = True
-            alts = _find_alternatives_for_item(item, order.province)
-        items_with_alts.append({
-            'item': item,
-            'alternatives': alts,
-        })
-
-    share_url = request.build_absolute_uri(reverse('routes:order_detail', args=[order.reference_code]))
-    wa_msg = (
-        f"Reserva Única #{order.reference_code} — Destinos da Banda ({order.province.title()})\n"
-        f"Viajante: {order.guest_name} | Datas: {order.start_date.strftime('%d/%m/%Y')} a {order.end_date.strftime('%d/%m/%Y')}\n"
-        f"Estado: {order.get_status_display()} | Total: {order.formatted_total_aoa}\n"
-        f"Acompanhar reserva: {share_url}"
-    )
-
-    context = {
-        'page_title': f'Jornada #{order.reference_code}',
+            if can_modify:
+                alts = _find_alternatives_for_item(item, order.province)
+        items_with_alts.append({'item': item, 'alternatives': alts})
+    response = render(request, 'routes/order_detail.html', {
+        'page_title': 'Jornada privada',
         'order': order,
         'items_with_alts': items_with_alts,
         'has_declined': has_declined,
-        'share_url': share_url,
-        'whatsapp_url': f"https://wa.me/?text={quote(wa_msg)}",
-    }
-    return render(request, 'routes/order_detail.html', context)
+        'can_modify_order': can_modify,
+    })
+    response['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
+    response['Referrer-Policy'] = 'no-referrer'
+    return response
 
 
+def _order_mutable(order):
+    # P0: self-service only before confirmation/payment. Commercial adjustments
+    # and cancellation policies must be implemented in the P1 booking engine.
+    return (order.status in ('pending', 'partial_failure') and
+            order.payment_status == 'awaiting' and order.start_date >= timezone.localdate())
+
+
+@never_cache
 @require_POST
 def trip_order_simulate_item_status(request, reference_code, item_id):
-    """
-    Permite simular ou alterar o estado de um parceiro específico (Confirmado / Recusado / Concluído)
-    para testar e gerir o fluxo de falha parcial e conclusão de reserva.
-    """
-    order = get_object_or_404(TripOrder, reference_code=reference_code)
-    item = get_object_or_404(TripOrderItem, pk=item_id, order=order)
-    new_status = request.POST.get('status', 'declined').strip()
-
-    if new_status == 'declined':
-        item.status = 'declined'
-        item.decline_reason = request.POST.get(
-            'reason',
-            'Lotação esgotada nas datas solicitadas. Seleccione uma alternativa imediata na mesma província.'
-        )
-        item.save()
-        order.recalculate_state()
-        messages.warning(
-            request,
-            f"Falha parcial detectada: '{item.title}' recusou a disponibilidade. Veja as alternativas sugeridas abaixo."
-        )
-    elif new_status in ('confirmed', 'completed', 'pending'):
-        item.status = new_status
-        item.decline_reason = ''
-        item.save()
-        order.recalculate_state()
-        messages.success(request, f"Estado de '{item.title}' actualizado para {item.get_status_display()}.")
-    elif new_status == 'complete_all':
-        order.items.exclude(status='cancelled').update(status='completed', decline_reason='')
-        order.recalculate_state()
-        messages.success(
-            request,
-            f"Jornada #{order.reference_code} marcada como Concluída! O código já pode ser utilizado para avaliar guias e alojamentos."
-        )
-
-    return redirect('routes:order_detail', reference_code=order.reference_code)
+    # The historical URL remains a closed tombstone. No public simulation, even DEBUG.
+    raise Http404('Operação indisponível.')
 
 
+@never_cache
 @require_POST
+@transaction.atomic
 def trip_order_replace_item(request, reference_code, item_id):
-    """Substitui um item recusado por uma alternativa compatível na mesma reserva única."""
-    order = get_object_or_404(TripOrder, reference_code=reference_code)
+    order = require_reservation_access(
+        request, get_object_or_404(TripOrder.objects.select_for_update(), reference_code=reference_code)
+    )
     item = get_object_or_404(TripOrderItem, pk=item_id, order=order)
-
+    if not _order_mutable(order) or item.status != 'declined':
+        return HttpResponse('A alteração requer revisão da equipa de reservas.', status=409)
     new_id = request.POST.get('replacement_id', '').strip()
-    if not new_id.isdigit():
-        messages.error(request, 'Alternativa inválida.')
-        return redirect('routes:order_detail', reference_code=order.reference_code)
-
+    if not re.fullmatch(r'[1-9][0-9]{0,17}', new_id):
+        return HttpResponse('Alternativa inválida.', status=400)
     resolved = _resolve_plan_item(item.item_type, item_id=int(new_id))
-    if not resolved:
-        messages.error(request, 'Alternativa não encontrada.')
-        return redirect('routes:order_detail', reference_code=order.reference_code)
-
+    if (not resolved or resolved['province'] != order.province or resolved['is_demo'] or
+            not resolved['is_verified'] or resolved['id'] == item.item_id or
+            order.items.exclude(pk=item.pk).exclude(status='cancelled').filter(
+                item_type=item.item_type, item_id=resolved['id']
+            ).exists()):
+        return HttpResponse('Alternativa indisponível.', status=400)
+    price = Decimal(str(resolved['unit_price_aoa']))
+    if price < 0 or price * item.quantity > Decimal('9999999999.99'):
+        return HttpResponse('Preço inválido.', status=400)
     old_title = item.title
     item.item_id = resolved['id']
     item.item_slug = resolved['slug']
-    item.title = resolved['title']
-    item.partner_name = resolved['partner_name']
-    item.unit_price_aoa = resolved['unit_price_aoa']
+    item.title = resolved['title'][:200]
+    item.partner_name = resolved['partner_name'][:200]
+    item.unit_price_aoa = price
     item.cancellation_policy = resolved['cancellation_policy']
-    item.status = 'confirmed'
+    item.status = 'pending'
     item.decline_reason = ''
-    item.replaced_by_title = f"Substituiu: {old_title}"
+    item.replaced_by_title = f"Substituiu: {old_title}"[:200]
     item.save()
-
-    order.payment_status = 'refunded_partial'
-    order.save(update_fields=['payment_status'])
     order.recalculate_state()
-
-    messages.success(
-        request,
-        f"Substituição concluída! '{old_title}' foi substituído por '{item.title}' e a sua reserva está novamente Confirmada."
-    )
+    audit_log.info('journey_item_replacement_requested order_id=%s item_id=%s user_id=%s', order.pk, item.pk, getattr(request.user, 'pk', None))
+    messages.success(request, 'Alternativa solicitada; aguarda confirmação. Não ocorreu reembolso nem cobrança.')
     return redirect('routes:order_detail', reference_code=order.reference_code)
 
 
+@never_cache
 @require_POST
+@transaction.atomic
 def trip_order_cancel_item(request, reference_code, item_id):
-    """Cancela individualmente um item da reserva aplicando a política de cancelamento."""
-    order = get_object_or_404(TripOrder, reference_code=reference_code)
+    order = require_reservation_access(
+        request, get_object_or_404(TripOrder.objects.select_for_update(), reference_code=reference_code)
+    )
     item = get_object_or_404(TripOrderItem, pk=item_id, order=order)
+    if not _order_mutable(order) or item.status not in ('pending', 'declined'):
+        return HttpResponse('O cancelamento requer revisão da equipa de reservas.', status=409)
     item.status = 'cancelled'
     item.save(update_fields=['status'])
     order.recalculate_state()
-    messages.info(request, f"Item '{item.title}' cancelado. O valor total da reserva foi ajustado em Kz.")
+    audit_log.info('journey_item_cancelled order_id=%s item_id=%s user_id=%s', order.pk, item.pk, getattr(request.user, 'pk', None))
+    messages.info(request, 'Pedido de serviço cancelado. Não ocorreu reembolso nem cobrança.')
     return redirect('routes:order_detail', reference_code=order.reference_code)
 
 

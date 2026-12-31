@@ -9,6 +9,8 @@ from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import render, get_object_or_404, redirect
 from django.views.decorators.http import require_POST
+from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.cache import never_cache
 
 from .models import Event, EventBooking
 
@@ -147,9 +149,10 @@ def event_detail(request, slug):
 
     title = event['title'] if is_dict else event.title
     venue = event['location_venue'] if is_dict else event.location_venue
-    phone = (event['contact_whatsapp'] if is_dict else event.contact_whatsapp) or '+244923888777'
+    phone = '' if is_dict or event.is_demo else (event.contact_whatsapp or '')
     wa_msg = f"Olá! Gostaria de reservar/participar na experiência '{title}' em {venue}."
-    wa_url = f"https://wa.me/{phone.replace('+', '').replace(' ', '')}?text={quote(wa_msg)}"
+    clean_phone = re.sub(r"[^0-9]", "", phone)
+    wa_url = f"https://wa.me/{clean_phone}?text={quote(wa_msg)}" if clean_phone else ""
 
     itinerary_lines = []
     included_services = []
@@ -188,12 +191,14 @@ def event_detail(request, slug):
     return render(request, 'events/detail.html', context)
 
 
+@sensitive_post_parameters('participant_name', 'participant_email', 'participant_phone', 'special_notes')
+@never_cache
 @require_POST
 def event_book(request, slug):
     """Reserva ou inscrição direta numa Tour / Experiência Turística com validação real de vagas."""
     event = get_object_or_404(Event, slug=slug)
 
-    if event.status == 'finished':
+    if event.status == 'finished' or event.is_demo:
         messages.error(request, 'Esta experiência já se encontra encerrada.')
         return redirect('events:detail', slug=slug)
 
@@ -250,12 +255,12 @@ def event_book(request, slug):
         selected_date=selected_date,
         participants_count=participants_count,
         special_notes=special_notes,
-        status='confirmed',
+        status='pending',
     )
 
     messages.success(
         request,
-        f"Inscrição #{booking.reference_code} confirmada para '{event.title}' ({participants_count} participante(s))! "
+        f"Pedido de inscrição #{booking.reference_code} registado para '{event.title}' ({participants_count} participante(s)); aguarda confirmação. "
         f"Vagas restantes: {event.available_spots}.",
     )
     return redirect('events:detail', slug=slug)
